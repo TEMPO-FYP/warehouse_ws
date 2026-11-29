@@ -1,12 +1,46 @@
 """ROS 2 Node for the TEMPO Task Allocation Solver."""
 
 import json
-from typing import Any, Dict, List, Optional
+import threading
+from typing import Any, Callable, Dict, List, Optional
 
 import rclpy
 from rclpy.node import Node
+from solver_node.lsap_solver import (
+    CostModelConfig,
+    format_cost_matrix,
+    solve_nd_st_sr_ia,
+    SolverOutcome,
+)
 from solver_node.naive_solver import allocate_subtasks
+from solver_node.world_model import (
+    DEFAULT_ROBOT_START_POSES,
+    load_gazebo_model_names,
+    resolve_controller_config_path,
+    resolve_scene_graph_path,
+    WorldModel,
+)
 from std_msgs.msg import String
+from tf2_msgs.msg import TFMessage
+
+NAIVE_METHOD = 'naive_chain_allocation'
+
+SolverFn = Callable[[List[Dict[str, Any]], Any, WorldModel, CostModelConfig], SolverOutcome]
+
+# Deterministic iTax subclass -> solver routing (the LLM never picks the solver).
+SOLVER_REGISTRY: Dict[str, SolverFn] = {
+    'ND[ST-SR-IA]': solve_nd_st_sr_ia,
+}
+
+
+def _naive_solver(subtasks, fleet, _world, _cfg) -> SolverOutcome:
+    robots = list(fleet.keys()) if isinstance(fleet, dict) else list(fleet or [])
+    return SolverOutcome(
+        status='ok',
+        solver_method=NAIVE_METHOD,
+        subtasks=allocate_subtasks(subtasks, robots),
+        robots=robots,
+    )
 
 
 class SolverNode(Node):
@@ -14,7 +48,7 @@ class SolverNode(Node):
     ROS 2 Node for TEMPO Task Allocation Solver.
 
     Bridges decomposed subtask DAG plans to execution dispatching by assigning
-    capable robot resources to each subtask.
+    capable robot resources to each subtask, routed by iTax subclass.
     """
 
     def __init__(self, default_fleet: Optional[List[str]] = None):
@@ -23,11 +57,49 @@ class SolverNode(Node):
 
         self.default_fleet = default_fleet or []
 
+        self.declare_parameter('world_name', 'default')
+        self.declare_parameter('scene_graph_path', '')
+        self.declare_parameter('controller_config_path', '')
+        self.declare_parameter('robot_start_poses_json', json.dumps(DEFAULT_ROBOT_START_POSES))
+        self.declare_parameter('pick_time_s', 30.0)
+        self.declare_parameter('place_time_s', 25.0)
+        self.declare_parameter('navigate_overhead_s', 5.0)
+        self.declare_parameter('stationary_reach_m', 1.07)
+
+        p = self.get_parameter
+        self.cost_cfg = CostModelConfig(
+            pick_time_s=float(p('pick_time_s').value),
+            place_time_s=float(p('place_time_s').value),
+            navigate_overhead_s=float(p('navigate_overhead_s').value),
+            stationary_reach_m=float(p('stationary_reach_m').value),
+        )
+
+        scene_graph_path = resolve_scene_graph_path(str(p('scene_graph_path').value))
+        self.base_world = WorldModel.from_scene_graph_file(scene_graph_path)
+        self._world_lock = threading.Lock()
+        self._start_poses = self._parse_start_poses(str(p('robot_start_poses_json').value))
+        for robot_id, xy in self._start_poses.items():
+            self.base_world.set_robot_position(robot_id, xy)
+
+        controller_cfg = resolve_controller_config_path(str(p('controller_config_path').value))
+        self._gz_model_to_robot: Dict[str, str] = {
+            gz: rid for rid, gz in load_gazebo_model_names(controller_cfg).items()
+        }
+
         # Input topic: receives validated plan DAG, fleet, and iTax subclass
         self.sub_plan = self.create_subscription(
             String,
             '/mission/plan',
             self.on_plan_received,
+            10,
+        )
+
+        # Live robot poses for travel costs (Gazebo pose bridge).
+        world_name = str(p('world_name').value)
+        self.sub_poses = self.create_subscription(
+            TFMessage,
+            f'/world/{world_name}/pose/info',
+            self.on_poses_received,
             10,
         )
 
@@ -40,10 +112,45 @@ class SolverNode(Node):
 
         self.get_logger().info(
             'TEMPO Solver Node initialized successfully.\n'
-            "  -> Subscribing to: '/mission/plan'\n"
-            "  -> Publishing to:  '/mission/assigned_plan'"
+            "  -> Subscribing to: '/mission/plan', "
+            f"'/world/{world_name}/pose/info'\n"
+            "  -> Publishing to:  '/mission/assigned_plan'\n"
+            f"  -> Scene graph:   {scene_graph_path or 'NOT FOUND (travel costs disabled)'} "
+            f'({len(self.base_world.positions)} entities)\n'
+            f"  -> Routed solvers: {', '.join(sorted(SOLVER_REGISTRY))} "
+            f'(others -> {NAIVE_METHOD})'
         )
 
+    # ---------------------------------------------------------------- helpers
+    def _parse_start_poses(self, raw: str) -> Dict[str, tuple]:
+        try:
+            data = json.loads(raw) if raw else {}
+            return {str(k): (float(v[0]), float(v[1])) for k, v in data.items()}
+        except Exception as exc:
+            self.get_logger().warn(f'Invalid robot_start_poses_json ({exc}); using defaults.')
+            return dict(DEFAULT_ROBOT_START_POSES)
+
+    def on_poses_received(self, msg: TFMessage) -> None:
+        """Track the latest planar pose of every known robot."""
+        if not self._gz_model_to_robot:
+            return
+        with self._world_lock:
+            for tf in msg.transforms:
+                name = tf.child_frame_id
+                robot_id = self._gz_model_to_robot.get(name)
+                if robot_id is None and name.endswith('::base_link'):
+                    robot_id = self._gz_model_to_robot.get(name[: -len('::base_link')])
+                if robot_id is not None:
+                    tr = tf.transform.translation
+                    self.base_world.set_robot_position(robot_id, (tr.x, tr.y))
+
+    def _mission_world(self, payload: Dict[str, Any]) -> WorldModel:
+        with self._world_lock:
+            world = self.base_world.copy()
+        world.add_objects_metadata(payload.get('objects', {}) or {})
+        return world
+
+    # --------------------------------------------------------------- callback
     def on_plan_received(self, msg: String) -> None:
         """Process an unassigned plan published to '/mission/plan'."""
         raw = msg.data.strip()
@@ -78,42 +185,76 @@ class SolverNode(Node):
             or payload.get('id')
             or 'unknown_plan'
         )
-        itax_subclass = payload.get('itax_subclass', 'ND[ST-SR-IA]')
-        fleet_dict = payload.get('fleet', {})
-        fleet_robots = (
-            list(fleet_dict.keys())
-            if fleet_dict
-            else self.default_fleet
-        )
+        itax_subclass = payload.get('itax_subclass') or 'ND[ST-SR-IA]'
+        fleet = payload.get('fleet') or self.default_fleet
 
-        # Run allocation using fleet robots provided in mission plan
-        assigned_subtasks = allocate_subtasks(subtasks, fleet_robots)
+        solver_fn = SOLVER_REGISTRY.get(itax_subclass)
+        if solver_fn is None:
+            self.get_logger().warn(
+                f"No dedicated solver for '{itax_subclass}' yet; "
+                f'falling back to {NAIVE_METHOD}.'
+            )
+            solver_fn = _naive_solver
+
+        try:
+            outcome = solver_fn(subtasks, fleet, self._mission_world(payload), self.cost_cfg)
+        except Exception as exc:  # never let one bad plan kill the node
+            self.get_logger().error(f"Solver for '{itax_subclass}' raised: {exc}")
+            outcome = SolverOutcome(status='error', solver_method='none', reason=str(exc))
+
+        output: Dict[str, Any] = {
+            'status': outcome.status,
+            'solver_method': outcome.solver_method,
+            'subtasks': outcome.subtasks,
+        }
+        if outcome.reason:
+            output['reason'] = outcome.reason
+        if outcome.assignment:
+            output['assignment'] = outcome.assignment
+            output['total_cost'] = outcome.total_cost
+        if outcome.cost_matrix:
+            output['cost_matrix'] = {
+                'rows': [f'chain_{i}' for i in range(len(outcome.cost_matrix))],
+                'cols': outcome.robots,
+                'values': outcome.cost_matrix,
+                'unit': 'estimated_seconds',
+            }
 
         # Format assigned plan envelope for dispatcher_node
         assigned_plan_payload = {
             'id': plan_id,
             'plan_id': plan_id,
             'itax_subclass': itax_subclass,
-            'output': {
-                'status': 'ok',
-                'solver_method': 'naive_chain_allocation',
-                'subtasks': assigned_subtasks,
-            },
+            'output': output,
         }
 
         out_msg = String()
         out_msg.data = json.dumps(assigned_plan_payload, indent=2)
         self.pub_assigned_plan.publish(out_msg)
 
-        unique_robots = sorted(
-            {t.get('robot') for t in assigned_subtasks if t.get('robot')}
-        )
-        self.get_logger().info(
+        if outcome.status != 'ok':
+            self.get_logger().error(
+                f"Allocation of plan '{plan_id}' ({itax_subclass}) via "
+                f'{outcome.solver_method} returned {outcome.status}: {outcome.reason}'
+            )
+            return
+
+        log = (
             f"Allocated and published assigned plan '{plan_id}' to '/mission/assigned_plan':\n"
-            f'  - Subtasks:    {len(assigned_subtasks)}\n'
+            f'  - Subtasks:    {len(outcome.subtasks)}\n'
             f'  - Subclass:    {itax_subclass}\n'
-            f"  - Fleet used:  {', '.join(unique_robots)}"
+            f'  - Solver:      {outcome.solver_method}\n'
+            f"  - Fleet used:  {', '.join(sorted({t['robot'] for t in outcome.subtasks}))}"
         )
+        if outcome.assignment:
+            log += f'\n  - Total cost:  {outcome.total_cost:.1f} s (estimated)'
+            log += '\n  - Cost matrix (s):\n' + format_cost_matrix(outcome)
+            for a in outcome.assignment:
+                log += (
+                    f"\n    chain_{a['task_index']} {a['subtask_ids']} -> {a['robot']} "
+                    f"({a['estimated_cost_s']:.1f} s)"
+                )
+        self.get_logger().info(log)
 
 
 def main(args=None):
