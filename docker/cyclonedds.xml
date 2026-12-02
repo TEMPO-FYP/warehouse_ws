@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!--
+  CycloneDDS configuration for the TEMPO warehouse container.
+
+  Everything (Gazebo, Nav2, MoveIt, the TEMPO pipeline) runs on one machine, so DDS
+  traffic is pinned to the loopback interface with unicast discovery:
+    - independent of Wi-Fi/LAN state and IP changes (DHCP), which broke discovery
+      and made robots fail to spawn;
+    - no multicast, so nothing leaks to (or is received from) other ROS 2 machines
+      on the same network;
+    - MaxAutoParticipantIndex raised far above the default, because a multi-robot
+      bringup starts well over 100 ROS processes ("Failed to find a free participant
+      index" otherwise).
+  Used via RMW_IMPLEMENTATION=rmw_cyclonedds_cpp and CYCLONEDDS_URI (see Dockerfile and
+  docker-compose.yml). Every ROS process on the machine must use the same settings.
+-->
+<CycloneDDS xmlns="https://cdds.io/config">
+  <Domain Id="any">
+    <General>
+      <Interfaces>
+        <NetworkInterface name="lo"/>
+      </Interfaces>
+      <AllowMulticast>false</AllowMulticast>
+    </General>
+    <Discovery>
+      <Peers>
+        <Peer address="127.0.0.1"/>
+      </Peers>
+      <ParticipantIndex>auto</ParticipantIndex>
+      <MaxAutoParticipantIndex>500</MaxAutoParticipantIndex>
+    </Discovery>
+  </Domain>
+</CycloneDDS>

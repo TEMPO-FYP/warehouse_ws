@@ -32,7 +32,19 @@ RUN apt-get update -q && \
     python3-scipy python3-sklearn
 
 # Install TEMPO LLM Planner Python dependencies
-RUN --mount=type=cache,target=/root/.cache/pip pip install sentence-transformers groq google-genai
+# - typing_extensions: Ubuntu's copy is too old for torch and pip cannot replace a
+#   Debian-installed package, so install a newer copy alongside it.
+# - torch from the CPU-only index: the default PyPI wheel pulls ~4-5 GB of CUDA
+#   libraries that are useless without an NVIDIA GPU. Installed first so
+#   sentence-transformers reuses it instead of fetching the CUDA build.
+# - numpy<2: keeps Ubuntu's numpy 1.26 (ROS Python packages are built against
+#   numpy 1.x, and pip cannot uninstall the Debian-installed numpy anyway).
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install --ignore-installed typing_extensions && \
+    pip install torch --index-url https://download.pytorch.org/whl/cpu && \
+    pip install "numpy<2" sentence-transformers groq google-genai && \
+    python3 -c "import numpy, torch, sentence_transformers, groq, google.genai; \
+print('TEMPO python deps OK: numpy', numpy.__version__, 'torch', torch.__version__)"
 
 # Set up the ROS 2 environment
 # This ensures that ROS 2 commands are available in the shell
@@ -51,7 +63,8 @@ RUN apt-get update && \
     ros-${ROS_DISTRO}-rviz2 \
     ros-${ROS_DISTRO}-moveit-ros-visualization \
     ros-${ROS_DISTRO}-rqt-reconfigure \
-    ros-${ROS_DISTRO}-teleop-twist-keyboard
+    ros-${ROS_DISTRO}-teleop-twist-keyboard \
+    ros-${ROS_DISTRO}-rmw-cyclonedds-cpp
 
 # Install Mesa graphics drivers
 # Mesa is an open-source implementation of OpenGL and other graphics APIs
@@ -97,6 +110,16 @@ COPY src /root/warehouse_ws/src
 COPY docker/workspace.sh /root/
 COPY docker/entrypoint.sh /root/
 COPY docker/bash_aliases.txt /root/.bashrc_aliases
+COPY docker/cyclonedds.xml /root/cyclonedds.xml
+
+# Use CycloneDDS pinned to loopback for every ROS process (see docker/cyclonedds.xml).
+# Fast DDS's shared-memory transport left stale /dev/shm locks after crashes/pkill
+# (this container shares the host's /dev/shm), silently breaking node-to-node traffic.
+ENV RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
+ENV CYCLONEDDS_URI=file:///root/cyclonedds.xml
+# Discovery stays on this machine; ROS_STATIC_PEERS must not be set for local simulation
+# (Cyclone on loopback cannot reach other hosts and floods "ddsi_udp_conn_write" errors).
+ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
 
 # Make scripts executable
 RUN chmod +x /root/workspace.sh /root/entrypoint.sh
