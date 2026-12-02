@@ -259,8 +259,8 @@ class SceneGraphNavigator:
                         lines.append(
                             f"      [COLLAPSED] Aisle '{aisle_id}': \"{aname}\" at centroid {acentroid}. "
                             f"{adata.get('description', '')} (Tags: {adata.get('tags', [])}) | "
-                            f"Contains {asummary.get('total_fixtures', 0)}x Picking_Shelves "
-                            f"({asummary.get('total_objects', 0)}x small_box)"
+                            f"Contains fixtures {asummary.get('fixture_counts', {})} "
+                            f"with objects {asummary.get('object_counts', {})}"
                         )
                     else:
                         lines.append(
@@ -274,7 +274,7 @@ class SceneGraphNavigator:
                             ]
                             if fix_id not in self.expanded_fixtures:
                                 lines.append(
-                                    f"        [COLLAPSED] Fixture '{fix_id}' (Picking_Shelves) at pose {fpose}. "
+                                    f"        [COLLAPSED] Fixture '{fix_id}' ({fentry['model_type']}) at pose {fpose}. "
                                     f"Contains: {fentry.get('children_summary', {})}"
                                 )
                             else:
@@ -287,7 +287,7 @@ class SceneGraphNavigator:
                                         f"tier {child.get('shelf_tier', 1)}, weight: {child.get('weight_kg')} kg"
                                     )
 
-            # 2. Zone-level fixtures (e.g. Packing_Station, wall_mount_bracket, Dumpster_Large)
+            # 2. Zone-level fixtures (e.g. test_pedestal_*, conveyor_belt, robot_base)
             if zdata.get("fixtures"):
                 lines.append(f"    Fixtures in {zone_id}:")
                 for fix_id, fentry in zdata["fixtures"].items():
@@ -422,7 +422,7 @@ class SceneGraphNavigator:
             lines.append("")
             lines.append("1b. Grounded Aisles:")
             for aid in sorted(self.expanded_aisles):
-                p_zone = self.aisle_to_zone.get(aid, "picking_zone")
+                p_zone = self.aisle_to_zone.get(aid, "")
                 adata = self.zones_dict.get(p_zone, {}).get("aisles", {}).get(aid, {})
                 lines.append(
                     f"   - Aisle '{aid}' (Zone: '{p_zone}', Centroid: {adata.get('centroid')}, Description: {adata.get('description')})"
@@ -492,9 +492,9 @@ Warehouse -> Zone -> Aisle / Fixture -> Object
 
 To explore, output JSON with one of three actions:
 1. "expand": Unfolds one or more collapsed nodes to inspect their contents.
-   {"action": "expand", "nodes": ["picking_zone", "aisle_1"], "reasoning": "Need to find boxes in picking zone aisle 1"}
+   {"action": "expand", "nodes": ["south_floor", "test_pedestal_4"], "reasoning": "Need the box on pedestal 4 in the south floor"}
 2. "collapse": Folds previously expanded nodes that are no longer needed to save tokens.
-   {"action": "collapse", "nodes": ["aisle_2"], "reasoning": "Not relevant to mission"}
+   {"action": "collapse", "nodes": ["north_floor"], "reasoning": "Not relevant to mission"}
 3. "done": Call when all target objects and destination fixtures are fully expanded and visible.
    {"action": "done", "reasoning": "Located required target objects and destination fixtures"}
 

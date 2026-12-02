@@ -231,15 +231,16 @@ def test_real_scene_graph_mission():
     world = WorldModel.from_scene_graph_file(resolve_scene_graph_path())
     world.set_robot_position('b1z1_1', (0.0, 16.0))
     world.set_robot_position('husky_ur5e_1', (0.0, -3.0))
-    assert world.position_of('Packing_Station') is not None
-    assert world.weight_of('small_box_000_1') == 2.0
+    assert world.position_of('conveyor_belt') is not None
+    assert world.weight_of('test_block_4') == 0.08
 
     subtasks = (
-        _delivery_chain('A', 'Picking_Shelves', 'small_box_000_1', 'Packing_Station')
-        + _delivery_chain('B', 'Picking_Shelves', 'small_box_000_2', 'Packing_Station')
+        _delivery_chain('A', 'test_pedestal_4', 'test_block_4', 'conveyor_belt')
+        + _delivery_chain('B', 'test_pedestal_8', 'test_block_8', 'conveyor_belt')
     )
     out = solve_nd_st_sr_ia(subtasks, FLEET, world)
     assert out.status == 'ok'
-    used = {t['robot'] for t in out.subtasks}
-    assert used == {'b1z1_1', 'husky_ur5e_1'}
+    robots = {t['id']: t['robot'] for t in out.subtasks}
+    assert robots['A2'] == 'husky_ur5e_1'   # spawns at (0, -3), near pedestal 4
+    assert robots['B2'] == 'b1z1_1'         # spawns at (0, 16), near pedestal 8
     assert math.isfinite(out.total_cost)

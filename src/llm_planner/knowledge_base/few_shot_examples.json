@@ -494,36 +494,36 @@
     },
     {
       "id": "plan_010",
-      "instruction": "Pick up a small box from aisle 1 in the picking zone and place it at a packing station.",
+      "instruction": "Pick up the box on pedestal 4 in the south floor and place it on the conveyor belt.",
       "output": {
         "status": "ok",
         "subtasks": [
           {
             "id": "T1",
-            "description": "Navigate to shelf fixture Picking_Shelves.001 in aisle 1.",
+            "description": "Navigate to test_pedestal_4 in south_floor.",
             "required_skills": ["navigate_to"],
-            "args": { "location": "Picking_Shelves.001" },
+            "args": { "location": "test_pedestal_4" },
             "dependencies": []
           },
           {
             "id": "T2",
-            "description": "Pick up small box small_box_001_1 from Picking_Shelves.001.",
+            "description": "Pick up test_block_4 from test_pedestal_4.",
             "required_skills": ["pick"],
-            "args": { "object": "small_box_001_1" },
+            "args": { "object": "test_block_4" },
             "dependencies": ["T1"]
           },
           {
             "id": "T3",
-            "description": "Navigate to Packing_Station.",
+            "description": "Navigate to conveyor_belt.",
             "required_skills": ["navigate_to"],
-            "args": { "location": "Packing_Station" },
+            "args": { "location": "conveyor_belt" },
             "dependencies": ["T2"]
           },
           {
             "id": "T4",
-            "description": "Place small_box_001_1 on Packing_Station.",
+            "description": "Place test_block_4 on conveyor_belt.",
             "required_skills": ["place"],
-            "args": { "object": "small_box_001_1", "location": "Packing_Station" },
+            "args": { "object": "test_block_4", "location": "conveyor_belt" },
             "dependencies": ["T3"]
           }
         ]
@@ -531,36 +531,36 @@
     },
     {
       "id": "plan_011",
-      "instruction": "Retrieve the cordless drill from the wall mount bracket in the hazmat zone and deliver it to a packing station.",
+      "instruction": "Move the box from pedestal 1 onto pedestal 5.",
       "output": {
         "status": "ok",
         "subtasks": [
           {
             "id": "T1",
-            "description": "Navigate to wall_mount_bracket in hazmat_zone.",
+            "description": "Navigate to test_pedestal_1.",
             "required_skills": ["navigate_to"],
-            "args": { "location": "wall_mount_bracket" },
+            "args": { "location": "test_pedestal_1" },
             "dependencies": []
           },
           {
             "id": "T2",
-            "description": "Pick cordless_drill from wall_mount_bracket.",
+            "description": "Pick up test_block_1 from test_pedestal_1.",
             "required_skills": ["pick"],
-            "args": { "object": "cordless_drill" },
+            "args": { "object": "test_block_1" },
             "dependencies": ["T1"]
           },
           {
             "id": "T3",
-            "description": "Navigate to Packing_Station.001.",
+            "description": "Navigate to test_pedestal_5.",
             "required_skills": ["navigate_to"],
-            "args": { "location": "Packing_Station.001" },
+            "args": { "location": "test_pedestal_5" },
             "dependencies": ["T2"]
           },
           {
             "id": "T4",
-            "description": "Place cordless_drill at Packing_Station.001.",
+            "description": "Place test_block_1 on test_pedestal_5.",
             "required_skills": ["place"],
-            "args": { "object": "cordless_drill", "location": "Packing_Station.001" },
+            "args": { "object": "test_block_1", "location": "test_pedestal_5" },
             "dependencies": ["T3"]
           }
         ]
@@ -568,67 +568,75 @@
     },
     {
       "id": "plan_012",
-      "instruction": "Transport two pallets from the staging area to two packing stations.",
+      "instruction": "Bring the boxes from pedestals 2 and 8 on the north floor to the conveyor belt.",
       "output": {
         "status": "ok",
         "subtasks": [
           {
             "id": "T1",
-            "description": "Navigate to Pallet_Standard in staging_area.",
+            "description": "Navigate to test_pedestal_2 in north_floor.",
             "required_skills": ["navigate_to"],
-            "args": { "location": "Pallet_Standard" },
+            "args": { "location": "test_pedestal_2" },
             "dependencies": []
           },
           {
             "id": "T2",
-            "description": "Pick up Pallet_Standard from staging_area.",
+            "description": "Pick up test_block_2 from test_pedestal_2.",
             "required_skills": ["pick"],
-            "args": { "object": "Pallet_Standard" },
+            "args": { "object": "test_block_2" },
             "dependencies": ["T1"]
           },
           {
             "id": "T3",
-            "description": "Navigate to Packing_Station.002.",
+            "description": "Navigate to conveyor_belt.",
             "required_skills": ["navigate_to"],
-            "args": { "location": "Packing_Station.002" },
+            "args": { "location": "conveyor_belt" },
             "dependencies": ["T2"]
           },
           {
             "id": "T4",
-            "description": "Place Pallet_Standard at Packing_Station.002.",
+            "description": "Place test_block_2 on conveyor_belt.",
             "required_skills": ["place"],
-            "args": { "object": "Pallet_Standard", "location": "Packing_Station.002" },
+            "args": { "object": "test_block_2", "location": "conveyor_belt" },
             "dependencies": ["T3"]
           },
           {
             "id": "T5",
-            "description": "Navigate to Pallet_Standard.005 in staging_area.",
+            "description": "Navigate to test_pedestal_8 in north_floor.",
             "required_skills": ["navigate_to"],
-            "args": { "location": "Pallet_Standard.005" },
+            "args": { "location": "test_pedestal_8" },
             "dependencies": []
           },
           {
             "id": "T6",
-            "description": "Pick up Pallet_Standard.005 from staging_area.",
+            "description": "Pick up test_block_8 from test_pedestal_8.",
             "required_skills": ["pick"],
-            "args": { "object": "Pallet_Standard.005" },
+            "args": { "object": "test_block_8" },
             "dependencies": ["T5"]
           },
           {
             "id": "T7",
-            "description": "Navigate to Packing_Station.003.",
+            "description": "Navigate to conveyor_belt.",
             "required_skills": ["navigate_to"],
-            "args": { "location": "Packing_Station.003" },
+            "args": { "location": "conveyor_belt" },
             "dependencies": ["T6"]
           },
           {
             "id": "T8",
-            "description": "Place Pallet_Standard.005 at Packing_Station.003.",
+            "description": "Place test_block_8 on conveyor_belt.",
             "required_skills": ["place"],
-            "args": { "object": "Pallet_Standard.005", "location": "Packing_Station.003" },
+            "args": { "object": "test_block_8", "location": "conveyor_belt" },
             "dependencies": ["T7"]
           }
         ]
+      }
+    },
+    {
+      "id": "plan_013",
+      "instruction": "Bring the box from the pedestal on the mezzanine to the conveyor belt.",
+      "output": {
+        "status": "infeasible",
+        "reason": "The mezzanine pedestals (test_pedestal_9, test_pedestal_10) are on the elevated upper floor at z = 5.05 m, which ground robots cannot navigate to; no robot in the fleet can reach test_block_9 or test_block_10."
       }
     }
   ]

@@ -50,9 +50,18 @@ def main():
     node = Node('instruction_node')
     client = ActionClient(node, PlanMission, 'plan_mission')
 
+    # DDS discovery of the action's services/topics can take well over 5 s when the full
+    # simulation (Gazebo + Nav2 + MoveIt for several robots) is running on the same machine.
     print('Connecting to plan_mission action server...')
-    if not client.wait_for_server(timeout_sec=5.0):
-        print('Error: plan_mission action server not available. Is llm_planner_node running?')
+    connected = False
+    for attempt in range(1, 7):
+        if client.wait_for_server(timeout_sec=10.0):
+            connected = True
+            break
+        print(f'  ...still waiting for plan_mission ({attempt * 10} s)')
+    if not connected:
+        print('Error: plan_mission action server not available after 60 s. '
+              'Is llm_planner_node running (check `ros2 action list`)?')
         node.destroy_node()
         rclpy.shutdown()
         sys.exit(1)

@@ -1,9 +1,9 @@
 {
   "fleet": {
     "b1z1": 1,
-    "b2_cargo": 1,
-    "bcr_arm": 1,
-    "husky_a200": 1,
+    "b2_cargo": 0,
+    "bcr_arm": 0,
+    "husky_a200": 0,
     "husky_ur5e": 1
   }
 }

@@ -2,650 +2,73 @@
   "warehouse": {
     "name": "TEMPO Distribution Warehouse",
     "world_file": "warehouse.sdf",
-    "total_models": 20,
+    "total_models": 23,
     "summary": {
-      "total_zones": 5,
-      "total_fixtures": 0,
-      "total_objects": 20,
-      "skipped_infrastructure": 1
+      "total_zones": 4,
+      "total_fixtures": 12,
+      "total_objects": 11,
+      "skipped_infrastructure": 2
     },
     "inter_zone_distances_m": {
-      "picking_zone": {
-        "picking_zone": 0.0,
-        "packing_zone": 10.54,
-        "staging_area": 15.34,
-        "hazmat_zone": 25.6,
-        "maintenance_zone": 25.71
+      "mezzanine": {
+        "mezzanine": 0.0,
+        "conveyor_station": 19.64,
+        "south_floor": 21.31,
+        "north_floor": 19.42
       },
-      "packing_zone": {
-        "picking_zone": 10.54,
-        "packing_zone": 0.0,
-        "staging_area": 4.83,
-        "hazmat_zone": 26.97,
-        "maintenance_zone": 15.2
+      "conveyor_station": {
+        "mezzanine": 19.64,
+        "conveyor_station": 0.0,
+        "south_floor": 13.43,
+        "north_floor": 10.61
       },
-      "staging_area": {
-        "picking_zone": 15.34,
-        "packing_zone": 4.83,
-        "staging_area": 0.0,
-        "hazmat_zone": 28.28,
-        "maintenance_zone": 10.55
+      "south_floor": {
+        "mezzanine": 21.31,
+        "conveyor_station": 13.43,
+        "south_floor": 0.0,
+        "north_floor": 23.28
       },
-      "hazmat_zone": {
-        "picking_zone": 25.6,
-        "packing_zone": 26.97,
-        "staging_area": 28.28,
-        "hazmat_zone": 0.0,
-        "maintenance_zone": 35.93
-      },
-      "maintenance_zone": {
-        "picking_zone": 25.71,
-        "packing_zone": 15.2,
-        "staging_area": 10.55,
-        "hazmat_zone": 35.93,
-        "maintenance_zone": 0.0
+      "north_floor": {
+        "mezzanine": 19.42,
+        "conveyor_station": 10.61,
+        "south_floor": 23.28,
+        "north_floor": 0.0
       }
     },
     "zones": {
-      "picking_zone": {
-        "name": "Picking Zone",
-        "description": "Main storage area organized into 7 picking aisles (aisle_1 to aisle_7) stocked with small inventory boxes on multi-tier shelves, plus utility handtrucks, a hand cart, and ladders",
+      "mezzanine": {
+        "name": "Mezzanine (Upper Floor)",
+        "description": "Elevated upper floor at z = 5.05 m above the ground-floor offices on the west side of the building, reached only by the staircase at x = -16.5, y = 5..11. Holds 2 pick-and-place pedestals, each with one graspable box. Ground robots cannot navigate here (not part of the 2D navigation map).",
         "bounds": {
-          "x_min": -11.0,
-          "x_max": 19.0,
-          "y_min": -2.0,
-          "y_max": 7.5
+          "x_min": -30.5,
+          "x_max": -15.5,
+          "y_min": 4.7,
+          "y_max": 31.2,
+          "z_min": 4.0
         },
         "centroid": [
-          5.0,
-          3.0
+          -23.0,
+          18.0
         ],
+        "floor_level": "mezzanine",
         "summary": {
-          "total_fixtures": 0,
-          "total_objects": 4,
-          "aisle_count": 7,
-          "fixture_counts": {},
+          "total_fixtures": 2,
+          "total_objects": 2,
+          "aisle_count": 0,
+          "fixture_counts": {
+            "test_pedestal": 2
+          },
           "object_counts": {
-            "test_pedestal": 2,
             "graspable_box": 2
           }
         },
-        "aisles": {
-          "aisle_1": {
-            "name": "Aisle 1 (West)",
-            "description": "Picking aisle 1 containing 14 multi-tier storage shelves stocked with small inventory boxes",
-            "tags": [
-              "general_inventory",
-              "west_aisle"
-            ],
-            "bounds": {
-              "x_min": -8.0,
-              "x_max": -4.0,
-              "y_min": -1.0,
-              "y_max": 7.0
-            },
-            "centroid": [
-              -5.76,
-              2.95
-            ],
-            "summary": {
-              "total_fixtures": 0,
-              "total_objects": 0,
-              "fixture_counts": {},
-              "object_counts": {}
-            },
-            "fixtures": {}
-          },
-          "aisle_2": {
-            "name": "Aisle 2",
-            "description": "Picking aisle 2 containing 14 multi-tier storage shelves stocked with small inventory boxes",
-            "tags": [
-              "general_inventory"
-            ],
-            "bounds": {
-              "x_min": -4.0,
-              "x_max": -0.5,
-              "y_min": -1.0,
-              "y_max": 7.0
-            },
-            "centroid": [
-              -2.26,
-              2.95
-            ],
-            "summary": {
-              "total_fixtures": 0,
-              "total_objects": 0,
-              "fixture_counts": {},
-              "object_counts": {}
-            },
-            "fixtures": {}
-          },
-          "aisle_3": {
-            "name": "Aisle 3",
-            "description": "Picking aisle 3 containing 14 multi-tier storage shelves stocked with small inventory boxes",
-            "tags": [
-              "general_inventory"
-            ],
-            "bounds": {
-              "x_min": -0.5,
-              "x_max": 3.0,
-              "y_min": -1.0,
-              "y_max": 7.0
-            },
-            "centroid": [
-              1.24,
-              2.95
-            ],
-            "summary": {
-              "total_fixtures": 0,
-              "total_objects": 0,
-              "fixture_counts": {},
-              "object_counts": {}
-            },
-            "fixtures": {}
-          },
-          "aisle_4": {
-            "name": "Aisle 4 (Center)",
-            "description": "Picking aisle 4 containing 14 multi-tier storage shelves stocked with small inventory boxes",
-            "tags": [
-              "general_inventory",
-              "center_aisle"
-            ],
-            "bounds": {
-              "x_min": 3.0,
-              "x_max": 6.5,
-              "y_min": -1.0,
-              "y_max": 7.0
-            },
-            "centroid": [
-              4.74,
-              2.95
-            ],
-            "summary": {
-              "total_fixtures": 0,
-              "total_objects": 0,
-              "fixture_counts": {},
-              "object_counts": {}
-            },
-            "fixtures": {}
-          },
-          "aisle_5": {
-            "name": "Aisle 5",
-            "description": "Picking aisle 5 containing 14 multi-tier storage shelves stocked with small inventory boxes",
-            "tags": [
-              "general_inventory"
-            ],
-            "bounds": {
-              "x_min": 6.5,
-              "x_max": 10.0,
-              "y_min": -1.0,
-              "y_max": 7.0
-            },
-            "centroid": [
-              8.24,
-              2.95
-            ],
-            "summary": {
-              "total_fixtures": 0,
-              "total_objects": 0,
-              "fixture_counts": {},
-              "object_counts": {}
-            },
-            "fixtures": {}
-          },
-          "aisle_6": {
-            "name": "Aisle 6",
-            "description": "Picking aisle 6 containing 14 multi-tier storage shelves stocked with small inventory boxes",
-            "tags": [
-              "general_inventory"
-            ],
-            "bounds": {
-              "x_min": 10.0,
-              "x_max": 13.5,
-              "y_min": -1.0,
-              "y_max": 7.0
-            },
-            "centroid": [
-              11.74,
-              2.95
-            ],
-            "summary": {
-              "total_fixtures": 0,
-              "total_objects": 0,
-              "fixture_counts": {},
-              "object_counts": {}
-            },
-            "fixtures": {}
-          },
-          "aisle_7": {
-            "name": "Aisle 7 (East)",
-            "description": "Picking aisle 7 containing 14 multi-tier storage shelves stocked with small inventory boxes",
-            "tags": [
-              "general_inventory",
-              "east_aisle"
-            ],
-            "bounds": {
-              "x_min": 13.5,
-              "x_max": 17.5,
-              "y_min": -1.0,
-              "y_max": 7.0
-            },
-            "centroid": [
-              15.24,
-              2.95
-            ],
-            "summary": {
-              "total_fixtures": 0,
-              "total_objects": 0,
-              "fixture_counts": {},
-              "object_counts": {}
-            },
-            "fixtures": {}
-          }
-        },
-        "fixtures": {},
-        "free_objects": [
-          {
-            "id": "test_pedestal_4",
-            "model_type": "test_pedestal",
-            "role": "object",
-            "category": "generic",
-            "description": "",
-            "pose": {
-              "x": -2.34,
-              "y": 0.77,
-              "z": 0.35,
-              "roll": 0.0,
-              "pitch": 0.0,
-              "yaw": 0.56
-            },
-            "sdf_static": true,
-            "weight_kg": null,
-            "zone_id": "picking_zone",
-            "parent_location": null
-          },
-          {
-            "id": "test_block_4",
-            "model_type": "graspable_box",
-            "role": "object",
-            "category": "generic",
-            "description": "",
-            "pose": {
-              "x": -2.34,
-              "y": 0.77,
-              "z": 0.732,
-              "roll": 0.0,
-              "pitch": 0.0,
-              "yaw": 0.56
-            },
-            "sdf_static": false,
-            "weight_kg": null,
-            "zone_id": "picking_zone",
-            "parent_location": null
-          },
-          {
-            "id": "test_pedestal_6",
-            "model_type": "test_pedestal",
-            "role": "object",
-            "category": "generic",
-            "description": "",
-            "pose": {
-              "x": 5.01,
-              "y": 4.73,
-              "z": 0.35,
-              "roll": 0.0,
-              "pitch": 0.0,
-              "yaw": -2.16
-            },
-            "sdf_static": true,
-            "weight_kg": null,
-            "zone_id": "picking_zone",
-            "parent_location": null
-          },
-          {
-            "id": "test_block_6",
-            "model_type": "graspable_box",
-            "role": "object",
-            "category": "generic",
-            "description": "",
-            "pose": {
-              "x": 5.01,
-              "y": 4.73,
-              "z": 0.732,
-              "roll": 0.0,
-              "pitch": 0.0,
-              "yaw": -2.16
-            },
-            "sdf_static": false,
-            "weight_kg": null,
-            "zone_id": "picking_zone",
-            "parent_location": null
-          }
-        ]
-      },
-      "packing_zone": {
-        "name": "Packing Zone",
-        "description": "Order fulfilment area with 10 packing station workbenches, a handtruck, and a utility hand cart where items are packed for shipment",
-        "bounds": {
-          "x_min": -5.0,
-          "x_max": 22.5,
-          "y_min": 12.0,
-          "y_max": 14.8
-        },
-        "centroid": [
-          8.0,
-          13.1
-        ],
-        "summary": {
-          "total_fixtures": 0,
-          "total_objects": 0,
-          "aisle_count": 0,
-          "fixture_counts": {},
-          "object_counts": {}
-        },
-        "fixtures": {},
-        "free_objects": []
-      },
-      "staging_area": {
-        "name": "Staging Area",
-        "description": "Bulk goods staging area with standard wooden pallets (including a 3-pallet stack) and a manual hydraulic pallet jack",
-        "bounds": {
-          "x_min": -1.0,
-          "x_max": 21.0,
-          "y_min": 15.0,
-          "y_max": 20.0
-        },
-        "centroid": [
-          10.0,
-          17.5
-        ],
-        "summary": {
-          "total_fixtures": 0,
-          "total_objects": 0,
-          "aisle_count": 0,
-          "fixture_counts": {},
-          "object_counts": {}
-        },
-        "fixtures": {},
-        "free_objects": []
-      },
-      "hazmat_zone": {
-        "name": "Hazmat & Tool Zone",
-        "description": "Chemical and tool storage area with 55-gallon steel drums on the floor and cordless power drills mounted on a wall bracket",
-        "bounds": {
-          "x_min": 28.0,
-          "x_max": 31.5,
-          "y_min": -4.5,
-          "y_max": 0.5
-        },
-        "centroid": [
-          30.0,
-          -2.5
-        ],
-        "summary": {
-          "total_fixtures": 0,
-          "total_objects": 0,
-          "aisle_count": 0,
-          "fixture_counts": {},
-          "object_counts": {}
-        },
-        "fixtures": {},
-        "free_objects": []
-      },
-      "maintenance_zone": {
-        "name": "Maintenance & Waste Zone",
-        "description": "Perimeter maintenance equipment and waste disposal zone with a large industrial waste dumpster, portable ladders, and handtrucks",
-        "bounds": null,
-        "centroid": [
-          11.0,
-          28.0
-        ],
-        "summary": {
-          "total_fixtures": 0,
-          "total_objects": 16,
-          "aisle_count": 0,
-          "fixture_counts": {},
-          "object_counts": {
-            "test_pedestal": 8,
-            "graspable_box": 8
-          }
-        },
-        "fixtures": {},
-        "free_objects": [
-          {
-            "id": "test_pedestal_1",
-            "model_type": "test_pedestal",
-            "role": "object",
-            "category": "generic",
-            "description": "",
-            "pose": {
-              "x": -15.3,
-              "y": 0.87,
-              "z": 0.35,
-              "roll": 0.0,
-              "pitch": 0.0,
-              "yaw": 1.49
-            },
-            "sdf_static": true,
-            "weight_kg": null,
-            "zone_id": "maintenance_zone",
-            "parent_location": null
-          },
-          {
-            "id": "test_block_1",
-            "model_type": "graspable_box",
-            "role": "object",
-            "category": "generic",
-            "description": "",
-            "pose": {
-              "x": -15.3,
-              "y": 0.87,
-              "z": 0.732,
-              "roll": 0.0,
-              "pitch": 0.0,
-              "yaw": 1.49
-            },
-            "sdf_static": false,
-            "weight_kg": null,
-            "zone_id": "maintenance_zone",
-            "parent_location": null
-          },
-          {
-            "id": "test_pedestal_2",
-            "model_type": "test_pedestal",
-            "role": "object",
-            "category": "generic",
-            "description": "",
-            "pose": {
-              "x": 3.98,
-              "y": 22.94,
-              "z": 0.35,
-              "roll": 0.0,
-              "pitch": 0.0,
-              "yaw": -2.59
-            },
-            "sdf_static": true,
-            "weight_kg": null,
-            "zone_id": "maintenance_zone",
-            "parent_location": null
-          },
-          {
-            "id": "test_block_2",
-            "model_type": "graspable_box",
-            "role": "object",
-            "category": "generic",
-            "description": "",
-            "pose": {
-              "x": 3.98,
-              "y": 22.94,
-              "z": 0.732,
-              "roll": 0.0,
-              "pitch": 0.0,
-              "yaw": -2.59
-            },
-            "sdf_static": false,
-            "weight_kg": null,
-            "zone_id": "maintenance_zone",
-            "parent_location": null
-          },
-          {
-            "id": "test_pedestal_3",
-            "model_type": "test_pedestal",
-            "role": "object",
-            "category": "generic",
-            "description": "",
-            "pose": {
-              "x": -27.23,
-              "y": 0.06,
-              "z": 0.35,
-              "roll": 0.0,
-              "pitch": 0.0,
-              "yaw": 0.94
-            },
-            "sdf_static": true,
-            "weight_kg": null,
-            "zone_id": "maintenance_zone",
-            "parent_location": null
-          },
-          {
-            "id": "test_block_3",
-            "model_type": "graspable_box",
-            "role": "object",
-            "category": "generic",
-            "description": "",
-            "pose": {
-              "x": -27.23,
-              "y": 0.06,
-              "z": 0.732,
-              "roll": 0.0,
-              "pitch": 0.0,
-              "yaw": 0.94
-            },
-            "sdf_static": false,
-            "weight_kg": null,
-            "zone_id": "maintenance_zone",
-            "parent_location": null
-          },
-          {
-            "id": "test_pedestal_5",
-            "model_type": "test_pedestal",
-            "role": "object",
-            "category": "generic",
-            "description": "",
-            "pose": {
-              "x": -12.0,
-              "y": -3.0,
-              "z": 0.35,
-              "roll": 0.0,
-              "pitch": 0.0,
-              "yaw": 1.92
-            },
-            "sdf_static": true,
-            "weight_kg": null,
-            "zone_id": "maintenance_zone",
-            "parent_location": null
-          },
-          {
-            "id": "test_block_5",
-            "model_type": "graspable_box",
-            "role": "object",
-            "category": "generic",
-            "description": "",
-            "pose": {
-              "x": -12.0,
-              "y": -3.0,
-              "z": 0.732,
-              "roll": 0.0,
-              "pitch": 0.0,
-              "yaw": 1.92
-            },
-            "sdf_static": false,
-            "weight_kg": null,
-            "zone_id": "maintenance_zone",
-            "parent_location": null
-          },
-          {
-            "id": "test_pedestal_7",
-            "model_type": "test_pedestal",
-            "role": "object",
-            "category": "generic",
-            "description": "",
-            "pose": {
-              "x": -11.0,
-              "y": 22.0,
-              "z": 0.35,
-              "roll": 0.0,
-              "pitch": 0.0,
-              "yaw": -2.56
-            },
-            "sdf_static": true,
-            "weight_kg": null,
-            "zone_id": "maintenance_zone",
-            "parent_location": null
-          },
-          {
-            "id": "test_block_7",
-            "model_type": "graspable_box",
-            "role": "object",
-            "category": "generic",
-            "description": "",
-            "pose": {
-              "x": -11.0,
-              "y": 22.0,
-              "z": 0.732,
-              "roll": 0.0,
-              "pitch": 0.0,
-              "yaw": -2.56
-            },
-            "sdf_static": false,
-            "weight_kg": null,
-            "zone_id": "maintenance_zone",
-            "parent_location": null
-          },
-          {
-            "id": "test_pedestal_8",
-            "model_type": "test_pedestal",
-            "role": "object",
-            "category": "generic",
-            "description": "",
-            "pose": {
-              "x": 0.48,
-              "y": 20.14,
-              "z": 0.35,
-              "roll": 0.0,
-              "pitch": 0.0,
-              "yaw": 1.44
-            },
-            "sdf_static": true,
-            "weight_kg": null,
-            "zone_id": "maintenance_zone",
-            "parent_location": null
-          },
-          {
-            "id": "test_block_8",
-            "model_type": "graspable_box",
-            "role": "object",
-            "category": "generic",
-            "description": "",
-            "pose": {
-              "x": 0.48,
-              "y": 20.14,
-              "z": 0.732,
-              "roll": 0.0,
-              "pitch": 0.0,
-              "yaw": 1.44
-            },
-            "sdf_static": false,
-            "weight_kg": null,
-            "zone_id": "maintenance_zone",
-            "parent_location": null
-          },
-          {
+        "fixtures": {
+          "test_pedestal_9": {
             "id": "test_pedestal_9",
             "model_type": "test_pedestal",
-            "role": "object",
-            "category": "generic",
-            "description": "",
+            "role": "location",
+            "category": "pedestal",
+            "description": "Pick-and-place pedestal with a 0.18 x 0.18 m top surface 0.70 m above its floor",
             "pose": {
               "x": -16.5,
               "y": 16.0,
@@ -655,35 +78,39 @@
               "yaw": 1.5708
             },
             "sdf_static": true,
-            "weight_kg": null,
-            "zone_id": "maintenance_zone",
-            "parent_location": null
-          },
-          {
-            "id": "test_block_9",
-            "model_type": "graspable_box",
-            "role": "object",
-            "category": "generic",
-            "description": "",
-            "pose": {
-              "x": -16.5,
-              "y": 16.0,
-              "z": 5.812,
-              "roll": 0.0,
-              "pitch": 0.0,
-              "yaw": 1.5708
+            "zone_id": "mezzanine",
+            "aisle_id": null,
+            "children_summary": {
+              "graspable_box": 1
             },
-            "sdf_static": false,
-            "weight_kg": null,
-            "zone_id": "maintenance_zone",
-            "parent_location": null
+            "children": [
+              {
+                "id": "test_block_9",
+                "model_type": "graspable_box",
+                "role": "object",
+                "category": "inventory",
+                "description": "Small graspable cardboard box (5.5 x 4.5 x 6 cm)",
+                "pose": {
+                  "x": -16.5,
+                  "y": 16.0,
+                  "z": 5.812,
+                  "roll": 0.0,
+                  "pitch": 0.0,
+                  "yaw": 1.5708
+                },
+                "sdf_static": false,
+                "weight_kg": 0.08,
+                "zone_id": "mezzanine",
+                "parent_location": "test_pedestal_9"
+              }
+            ]
           },
-          {
+          "test_pedestal_10": {
             "id": "test_pedestal_10",
             "model_type": "test_pedestal",
-            "role": "object",
-            "category": "generic",
-            "description": "",
+            "role": "location",
+            "category": "pedestal",
+            "description": "Pick-and-place pedestal with a 0.18 x 0.18 m top surface 0.70 m above its floor",
             "pose": {
               "x": -24.0,
               "y": 20.0,
@@ -693,32 +120,590 @@
               "yaw": 0.6
             },
             "sdf_static": true,
-            "weight_kg": null,
-            "zone_id": "maintenance_zone",
-            "parent_location": null
+            "zone_id": "mezzanine",
+            "aisle_id": null,
+            "children_summary": {
+              "graspable_box": 1
+            },
+            "children": [
+              {
+                "id": "test_block_10",
+                "model_type": "graspable_box",
+                "role": "object",
+                "category": "inventory",
+                "description": "Small graspable cardboard box (5.5 x 4.5 x 6 cm)",
+                "pose": {
+                  "x": -24.0,
+                  "y": 20.0,
+                  "z": 5.812,
+                  "roll": 0.0,
+                  "pitch": 0.0,
+                  "yaw": 0.6
+                },
+                "sdf_static": false,
+                "weight_kg": 0.08,
+                "zone_id": "mezzanine",
+                "parent_location": "test_pedestal_10"
+              }
+            ]
+          }
+        },
+        "free_objects": []
+      },
+      "conveyor_station": {
+        "name": "Conveyor & Arm Station",
+        "description": "Sorting station in the middle of the ground floor: a 5 m conveyor belt running west-east (x = -7..-2, y = 11.0, belt surface 0.5 m high) carrying a transport tray at its west end, next to a 1 m robot mounting base (top 0.6 m high) for the stationary arm.",
+        "bounds": {
+          "x_min": -8.0,
+          "x_max": -1.0,
+          "y_min": 9.5,
+          "y_max": 13.5
+        },
+        "centroid": [
+          -4.5,
+          11.4
+        ],
+        "floor_level": "ground",
+        "summary": {
+          "total_fixtures": 2,
+          "total_objects": 1,
+          "aisle_count": 0,
+          "fixture_counts": {
+            "robot_base": 1,
+            "conveyor_belt": 1
           },
-          {
-            "id": "test_block_10",
-            "model_type": "graspable_box",
-            "role": "object",
-            "category": "generic",
-            "description": "",
+          "object_counts": {
+            "tray": 1
+          }
+        },
+        "fixtures": {
+          "robot_base": {
+            "id": "robot_base",
+            "model_type": "robot_base",
+            "role": "location",
+            "category": "robot_mount",
+            "description": "1 x 1 m robot mounting base (top surface 0.6 m high) for the stationary arm, beside the conveyor",
             "pose": {
-              "x": -24.0,
-              "y": 20.0,
-              "z": 5.812,
+              "x": -4.5,
+              "y": 11.75,
+              "z": 0.2,
               "roll": 0.0,
               "pitch": 0.0,
-              "yaw": 0.6
+              "yaw": 0.0
+            },
+            "sdf_static": true,
+            "zone_id": "conveyor_station",
+            "aisle_id": null,
+            "children_summary": {},
+            "children": []
+          },
+          "conveyor_belt": {
+            "id": "conveyor_belt",
+            "model_type": "conveyor_belt",
+            "role": "location",
+            "category": "conveyor",
+            "description": "5 m long conveyor belt (0.5 m wide) with its surface 0.5 m above the floor",
+            "pose": {
+              "x": -4.5,
+              "y": 11.0,
+              "z": 0.0,
+              "roll": 0.0,
+              "pitch": 0.0,
+              "yaw": 0.0
             },
             "sdf_static": false,
-            "weight_kg": null,
-            "zone_id": "maintenance_zone",
-            "parent_location": null
+            "zone_id": "conveyor_station",
+            "aisle_id": null,
+            "children_summary": {
+              "tray": 1
+            },
+            "children": [
+              {
+                "id": "tray",
+                "model_type": "tray",
+                "role": "object",
+                "category": "container",
+                "description": "Flat 0.47 x 0.47 m transport tray riding on the conveyor belt",
+                "pose": {
+                  "x": -6.75,
+                  "y": 11.0,
+                  "z": 0.51,
+                  "roll": 0.0,
+                  "pitch": 0.0,
+                  "yaw": 1.5707
+                },
+                "sdf_static": false,
+                "weight_kg": 1.0,
+                "zone_id": "conveyor_station",
+                "parent_location": "conveyor_belt"
+              }
+            ]
           }
-        ]
+        },
+        "free_objects": []
+      },
+      "south_floor": {
+        "name": "South Floor",
+        "description": "Open southern half of the ground floor between the south wall (y = -8) and the offices, with 5 pick-and-place pedestals, each holding one graspable box. A structural pillar stands at (-7.6, -5.7).",
+        "bounds": {
+          "x_min": -30.5,
+          "x_max": 7.2,
+          "y_min": -8.0,
+          "y_max": 8.0
+        },
+        "centroid": [
+          -11.6,
+          0.0
+        ],
+        "floor_level": "ground",
+        "summary": {
+          "total_fixtures": 5,
+          "total_objects": 5,
+          "aisle_count": 0,
+          "fixture_counts": {
+            "test_pedestal": 5
+          },
+          "object_counts": {
+            "graspable_box": 5
+          }
+        },
+        "fixtures": {
+          "test_pedestal_1": {
+            "id": "test_pedestal_1",
+            "model_type": "test_pedestal",
+            "role": "location",
+            "category": "pedestal",
+            "description": "Pick-and-place pedestal with a 0.18 x 0.18 m top surface 0.70 m above its floor",
+            "pose": {
+              "x": -15.3,
+              "y": 0.87,
+              "z": 0.35,
+              "roll": 0.0,
+              "pitch": 0.0,
+              "yaw": 1.49
+            },
+            "sdf_static": true,
+            "zone_id": "south_floor",
+            "aisle_id": null,
+            "children_summary": {
+              "graspable_box": 1
+            },
+            "children": [
+              {
+                "id": "test_block_1",
+                "model_type": "graspable_box",
+                "role": "object",
+                "category": "inventory",
+                "description": "Small graspable cardboard box (5.5 x 4.5 x 6 cm)",
+                "pose": {
+                  "x": -15.3,
+                  "y": 0.87,
+                  "z": 0.732,
+                  "roll": 0.0,
+                  "pitch": 0.0,
+                  "yaw": 1.49
+                },
+                "sdf_static": false,
+                "weight_kg": 0.08,
+                "zone_id": "south_floor",
+                "parent_location": "test_pedestal_1"
+              }
+            ]
+          },
+          "test_pedestal_3": {
+            "id": "test_pedestal_3",
+            "model_type": "test_pedestal",
+            "role": "location",
+            "category": "pedestal",
+            "description": "Pick-and-place pedestal with a 0.18 x 0.18 m top surface 0.70 m above its floor",
+            "pose": {
+              "x": -27.23,
+              "y": 0.06,
+              "z": 0.35,
+              "roll": 0.0,
+              "pitch": 0.0,
+              "yaw": 0.94
+            },
+            "sdf_static": true,
+            "zone_id": "south_floor",
+            "aisle_id": null,
+            "children_summary": {
+              "graspable_box": 1
+            },
+            "children": [
+              {
+                "id": "test_block_3",
+                "model_type": "graspable_box",
+                "role": "object",
+                "category": "inventory",
+                "description": "Small graspable cardboard box (5.5 x 4.5 x 6 cm)",
+                "pose": {
+                  "x": -27.23,
+                  "y": 0.06,
+                  "z": 0.732,
+                  "roll": 0.0,
+                  "pitch": 0.0,
+                  "yaw": 0.94
+                },
+                "sdf_static": false,
+                "weight_kg": 0.08,
+                "zone_id": "south_floor",
+                "parent_location": "test_pedestal_3"
+              }
+            ]
+          },
+          "test_pedestal_4": {
+            "id": "test_pedestal_4",
+            "model_type": "test_pedestal",
+            "role": "location",
+            "category": "pedestal",
+            "description": "Pick-and-place pedestal with a 0.18 x 0.18 m top surface 0.70 m above its floor",
+            "pose": {
+              "x": -2.34,
+              "y": 0.77,
+              "z": 0.35,
+              "roll": 0.0,
+              "pitch": 0.0,
+              "yaw": 0.56
+            },
+            "sdf_static": true,
+            "zone_id": "south_floor",
+            "aisle_id": null,
+            "children_summary": {
+              "graspable_box": 1
+            },
+            "children": [
+              {
+                "id": "test_block_4",
+                "model_type": "graspable_box",
+                "role": "object",
+                "category": "inventory",
+                "description": "Small graspable cardboard box (5.5 x 4.5 x 6 cm)",
+                "pose": {
+                  "x": -2.34,
+                  "y": 0.77,
+                  "z": 0.732,
+                  "roll": 0.0,
+                  "pitch": 0.0,
+                  "yaw": 0.56
+                },
+                "sdf_static": false,
+                "weight_kg": 0.08,
+                "zone_id": "south_floor",
+                "parent_location": "test_pedestal_4"
+              }
+            ]
+          },
+          "test_pedestal_5": {
+            "id": "test_pedestal_5",
+            "model_type": "test_pedestal",
+            "role": "location",
+            "category": "pedestal",
+            "description": "Pick-and-place pedestal with a 0.18 x 0.18 m top surface 0.70 m above its floor",
+            "pose": {
+              "x": -12.0,
+              "y": -3.0,
+              "z": 0.35,
+              "roll": 0.0,
+              "pitch": 0.0,
+              "yaw": 1.92
+            },
+            "sdf_static": true,
+            "zone_id": "south_floor",
+            "aisle_id": null,
+            "children_summary": {
+              "graspable_box": 1
+            },
+            "children": [
+              {
+                "id": "test_block_5",
+                "model_type": "graspable_box",
+                "role": "object",
+                "category": "inventory",
+                "description": "Small graspable cardboard box (5.5 x 4.5 x 6 cm)",
+                "pose": {
+                  "x": -12.0,
+                  "y": -3.0,
+                  "z": 0.732,
+                  "roll": 0.0,
+                  "pitch": 0.0,
+                  "yaw": 1.92
+                },
+                "sdf_static": false,
+                "weight_kg": 0.08,
+                "zone_id": "south_floor",
+                "parent_location": "test_pedestal_5"
+              }
+            ]
+          },
+          "test_pedestal_6": {
+            "id": "test_pedestal_6",
+            "model_type": "test_pedestal",
+            "role": "location",
+            "category": "pedestal",
+            "description": "Pick-and-place pedestal with a 0.18 x 0.18 m top surface 0.70 m above its floor",
+            "pose": {
+              "x": 5.01,
+              "y": 4.73,
+              "z": 0.35,
+              "roll": 0.0,
+              "pitch": 0.0,
+              "yaw": -2.16
+            },
+            "sdf_static": true,
+            "zone_id": "south_floor",
+            "aisle_id": null,
+            "children_summary": {
+              "graspable_box": 1
+            },
+            "children": [
+              {
+                "id": "test_block_6",
+                "model_type": "graspable_box",
+                "role": "object",
+                "category": "inventory",
+                "description": "Small graspable cardboard box (5.5 x 4.5 x 6 cm)",
+                "pose": {
+                  "x": 5.01,
+                  "y": 4.73,
+                  "z": 0.732,
+                  "roll": 0.0,
+                  "pitch": 0.0,
+                  "yaw": -2.16
+                },
+                "sdf_static": false,
+                "weight_kg": 0.08,
+                "zone_id": "south_floor",
+                "parent_location": "test_pedestal_6"
+              }
+            ]
+          }
+        },
+        "free_objects": []
+      },
+      "north_floor": {
+        "name": "North Floor",
+        "description": "Northern ground floor between the mezzanine staircase and the east wall, with 3 pick-and-place pedestals, each holding one graspable box. The loading-dock door and ramp in the north wall (x = 0.5) lead to a parked shipping container outside.",
+        "bounds": {
+          "x_min": -15.5,
+          "x_max": 7.2,
+          "y_min": 13.5,
+          "y_max": 30.5
+        },
+        "centroid": [
+          -4.0,
+          22.0
+        ],
+        "floor_level": "ground",
+        "summary": {
+          "total_fixtures": 3,
+          "total_objects": 3,
+          "aisle_count": 0,
+          "fixture_counts": {
+            "test_pedestal": 3
+          },
+          "object_counts": {
+            "graspable_box": 3
+          }
+        },
+        "fixtures": {
+          "test_pedestal_2": {
+            "id": "test_pedestal_2",
+            "model_type": "test_pedestal",
+            "role": "location",
+            "category": "pedestal",
+            "description": "Pick-and-place pedestal with a 0.18 x 0.18 m top surface 0.70 m above its floor",
+            "pose": {
+              "x": 3.98,
+              "y": 22.94,
+              "z": 0.35,
+              "roll": 0.0,
+              "pitch": 0.0,
+              "yaw": -2.59
+            },
+            "sdf_static": true,
+            "zone_id": "north_floor",
+            "aisle_id": null,
+            "children_summary": {
+              "graspable_box": 1
+            },
+            "children": [
+              {
+                "id": "test_block_2",
+                "model_type": "graspable_box",
+                "role": "object",
+                "category": "inventory",
+                "description": "Small graspable cardboard box (5.5 x 4.5 x 6 cm)",
+                "pose": {
+                  "x": 3.98,
+                  "y": 22.94,
+                  "z": 0.732,
+                  "roll": 0.0,
+                  "pitch": 0.0,
+                  "yaw": -2.59
+                },
+                "sdf_static": false,
+                "weight_kg": 0.08,
+                "zone_id": "north_floor",
+                "parent_location": "test_pedestal_2"
+              }
+            ]
+          },
+          "test_pedestal_7": {
+            "id": "test_pedestal_7",
+            "model_type": "test_pedestal",
+            "role": "location",
+            "category": "pedestal",
+            "description": "Pick-and-place pedestal with a 0.18 x 0.18 m top surface 0.70 m above its floor",
+            "pose": {
+              "x": -11.0,
+              "y": 22.0,
+              "z": 0.35,
+              "roll": 0.0,
+              "pitch": 0.0,
+              "yaw": -2.56
+            },
+            "sdf_static": true,
+            "zone_id": "north_floor",
+            "aisle_id": null,
+            "children_summary": {
+              "graspable_box": 1
+            },
+            "children": [
+              {
+                "id": "test_block_7",
+                "model_type": "graspable_box",
+                "role": "object",
+                "category": "inventory",
+                "description": "Small graspable cardboard box (5.5 x 4.5 x 6 cm)",
+                "pose": {
+                  "x": -11.0,
+                  "y": 22.0,
+                  "z": 0.732,
+                  "roll": 0.0,
+                  "pitch": 0.0,
+                  "yaw": -2.56
+                },
+                "sdf_static": false,
+                "weight_kg": 0.08,
+                "zone_id": "north_floor",
+                "parent_location": "test_pedestal_7"
+              }
+            ]
+          },
+          "test_pedestal_8": {
+            "id": "test_pedestal_8",
+            "model_type": "test_pedestal",
+            "role": "location",
+            "category": "pedestal",
+            "description": "Pick-and-place pedestal with a 0.18 x 0.18 m top surface 0.70 m above its floor",
+            "pose": {
+              "x": 0.48,
+              "y": 20.14,
+              "z": 0.35,
+              "roll": 0.0,
+              "pitch": 0.0,
+              "yaw": 1.44
+            },
+            "sdf_static": true,
+            "zone_id": "north_floor",
+            "aisle_id": null,
+            "children_summary": {
+              "graspable_box": 1
+            },
+            "children": [
+              {
+                "id": "test_block_8",
+                "model_type": "graspable_box",
+                "role": "object",
+                "category": "inventory",
+                "description": "Small graspable cardboard box (5.5 x 4.5 x 6 cm)",
+                "pose": {
+                  "x": 0.48,
+                  "y": 20.14,
+                  "z": 0.732,
+                  "roll": 0.0,
+                  "pitch": 0.0,
+                  "yaw": 1.44
+                },
+                "sdf_static": false,
+                "weight_kg": 0.08,
+                "zone_id": "north_floor",
+                "parent_location": "test_pedestal_8"
+              }
+            ]
+          }
+        },
+        "free_objects": []
       }
     },
-    "edges": []
+    "edges": [
+      {
+        "source": "conveyor_belt",
+        "target": "tray",
+        "relation": "SUPPORTS",
+        "metadata": {}
+      },
+      {
+        "source": "test_pedestal_1",
+        "target": "test_block_1",
+        "relation": "SUPPORTS",
+        "metadata": {}
+      },
+      {
+        "source": "test_pedestal_2",
+        "target": "test_block_2",
+        "relation": "SUPPORTS",
+        "metadata": {}
+      },
+      {
+        "source": "test_pedestal_3",
+        "target": "test_block_3",
+        "relation": "SUPPORTS",
+        "metadata": {}
+      },
+      {
+        "source": "test_pedestal_4",
+        "target": "test_block_4",
+        "relation": "SUPPORTS",
+        "metadata": {}
+      },
+      {
+        "source": "test_pedestal_5",
+        "target": "test_block_5",
+        "relation": "SUPPORTS",
+        "metadata": {}
+      },
+      {
+        "source": "test_pedestal_6",
+        "target": "test_block_6",
+        "relation": "SUPPORTS",
+        "metadata": {}
+      },
+      {
+        "source": "test_pedestal_7",
+        "target": "test_block_7",
+        "relation": "SUPPORTS",
+        "metadata": {}
+      },
+      {
+        "source": "test_pedestal_8",
+        "target": "test_block_8",
+        "relation": "SUPPORTS",
+        "metadata": {}
+      },
+      {
+        "source": "test_pedestal_9",
+        "target": "test_block_9",
+        "relation": "SUPPORTS",
+        "metadata": {}
+      },
+      {
+        "source": "test_pedestal_10",
+        "target": "test_block_10",
+        "relation": "SUPPORTS",
+        "metadata": {}
+      }
+    ]
   }
 }

@@ -410,11 +410,22 @@ class MobileRobotController(Node):
         self._sim_sleep(0.25)
         return ok
 
+    # Fixtures whose footprint is larger than this are approached with the regular
+    # `standoff_distance` measured from their centre (not the small-object
+    # `manipulation_standoff` capped by arm reach), e.g. a 5 m conveyor belt.
+    _LARGE_FIXTURE_MIN_SIZE_M = 0.40
+
     def _is_large_fixture(self, entity_name: str) -> bool:
-        return any(
+        if any(
             entity_name.startswith(p)
             for p in ('Packing_Station', 'Picking_Shelves', 'Pallet_Standard')
+        ):
+            return True
+        dims = next(
+            (d for prefix, d in self._fixture_dims.items() if entity_name.startswith(prefix)),
+            None,
         )
+        return dims is not None and max(dims[0], dims[1]) > self._LARGE_FIXTURE_MIN_SIZE_M
 
     @staticmethod
     def _ingest_tf(buf: tf2_ros.Buffer, msg: TFMessage, static: bool) -> None:
