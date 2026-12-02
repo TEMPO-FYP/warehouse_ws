@@ -17,8 +17,20 @@ DEFAULT_EXCLUDED_MODELS = {
     'cordless_drill_auto_inertia',
     'graspable_box',
     'tall_box',
-    'test_pedestal',
+    'tray',
 }
+
+# Collision footprints for Gazebo Fuel models, used when the model is not in the
+# local Fuel cache (e.g. inside a fresh Docker container). Values copied from
+# the model.sdf of each Fuel model: (link-local pose, 'box', (sx, sy, sz)).
+FUEL_FALLBACK_PRIMITIVES = {
+    # https://fuel.gazebosim.org/1.0/Open-RMF/models/conveyor_block (version 4)
+    'conveyor_block': [
+        ((0.0, 0.0, 0.251262, 0.0, 0.0, 0.0), 'box', (0.501994, 0.505, 0.504526)),
+    ],
+}
+
+Primitive = Tuple[np.ndarray, str, Tuple[Any, ...]]
 
 
 def parse_pose(text: Optional[str]) -> Tuple[float, float, float, float, float, float]:
@@ -48,54 +60,179 @@ def pose_to_matrix(pose: Tuple[float, float, float, float, float, float]) -> np.
     return mat
 
 
-def _extract_model_primitives(
-    root: ET.Element,
-    model_name: str,
-) -> List[Tuple[np.ndarray, str, Tuple[Any, ...]]]:
-    """Parse all <collision> primitives from links under an SDF model element."""
-    primitives: List[Tuple[np.ndarray, str, Tuple[Any, ...]]] = []
-    for link in root.findall('.//link'):
-        t_link = pose_to_matrix(parse_pose(link.findtext('pose')))
-        for col in link.findall('collision'):
-            t_col = pose_to_matrix(parse_pose(col.findtext('pose')))
-            t_local = t_link @ t_col
-            geom = col.find('geometry')
-            if geom is None:
-                continue
-            box = geom.find('box')
-            if box is not None:
-                sz = tuple(float(v) for v in (box.findtext('size') or '').split()[:3])
-                if len(sz) == 3:
-                    primitives.append((t_local, 'box', sz))
-                continue
-            cyl = geom.find('cylinder')
-            if cyl is not None:
-                radius = float(cyl.findtext('radius') or '0.0')
-                length = float(cyl.findtext('length') or '0.0')
-                primitives.append((t_local, 'cylinder', (radius, length)))
-                continue
-            sphere = geom.find('sphere')
-            if sphere is not None:
-                radius = float(sphere.findtext('radius') or '0.0')
-                primitives.append((t_local, 'sphere', (radius,)))
-                continue
-            if geom.find('mesh') is not None:
-                primitives.append((t_local, 'mesh', (model_name,)))
+def _link_primitives(link: ET.Element, t_model: np.ndarray, model_name: str) -> List[Primitive]:
+    """Return <collision> primitives of one <link>, expressed in the parent frame of t_model."""
+    primitives: List[Primitive] = []
+    t_link = t_model @ pose_to_matrix(parse_pose(link.findtext('pose')))
+    for col in link.findall('collision'):
+        t_local = t_link @ pose_to_matrix(parse_pose(col.findtext('pose')))
+        geom = col.find('geometry')
+        if geom is None:
+            continue
+        box = geom.find('box')
+        if box is not None:
+            sz = tuple(float(v) for v in (box.findtext('size') or '').split()[:3])
+            if len(sz) == 3:
+                primitives.append((t_local, 'box', sz))
+            continue
+        cyl = geom.find('cylinder')
+        if cyl is not None:
+            radius = float(cyl.findtext('radius') or '0.0')
+            length = float(cyl.findtext('length') or '0.0')
+            primitives.append((t_local, 'cylinder', (radius, length)))
+            continue
+        sphere = geom.find('sphere')
+        if sphere is not None:
+            radius = float(sphere.findtext('radius') or '0.0')
+            primitives.append((t_local, 'sphere', (radius,)))
+            continue
+        if geom.find('mesh') is not None:
+            primitives.append((t_local, 'mesh', (model_name,)))
     return primitives
 
 
-def load_model_collisions(
-    models_dir: str,
-) -> Dict[str, List[Tuple[np.ndarray, str, Tuple[Any, ...]]]]:
-    """Parse all <collision> primitives for each model under models_dir."""
-    cache: Dict[str, List[Tuple[np.ndarray, str, Tuple[Any, ...]]]] = {}
-    for model_name in sorted(os.listdir(models_dir)):
-        sdf_path = os.path.join(models_dir, model_name, 'model.sdf')
-        if not os.path.isfile(sdf_path):
-            continue
-        root = ET.parse(sdf_path).getroot()
-        cache[model_name] = _extract_model_primitives(root, model_name)
-    return cache
+class ModelResolver:
+    """Resolve <include><uri> to model.sdf files (local models dir or Gazebo Fuel cache)."""
+
+    def __init__(self, models_dir: str, fuel_cache_dirs: Optional[List[str]] = None):
+        """Configure local model and Fuel cache search paths."""
+        self.models_dir = models_dir
+        if fuel_cache_dirs is None:
+            fuel_cache_dirs = [
+                os.environ.get('GZ_FUEL_CACHE_PATH', ''),
+                os.path.expanduser('~/.gz/fuel'),
+                os.path.expanduser('~/.ignition/fuel'),
+            ]
+        self.fuel_cache_dirs = [d for d in fuel_cache_dirs if d and os.path.isdir(d)]
+        self._cache: Dict[str, Optional[ET.Element]] = {}
+
+    @staticmethod
+    def model_key(uri: str) -> str:
+        """Return the bare model name of a model:// or Fuel URI."""
+        return uri.strip().rstrip('/').split('/')[-1]
+
+    def _fuel_sdf_path(self, uri: str) -> Optional[str]:
+        # https://fuel.gazebosim.org/1.0/<owner>/models/<name>[/<version>]
+        parts = uri.strip().rstrip('/').split('/')
+        if 'models' not in parts:
+            return None
+        idx = parts.index('models')
+        if idx < 1 or idx + 1 >= len(parts):
+            return None
+        host = parts[2] if len(parts) > 2 else ''
+        owner = parts[idx - 1].lower()
+        name = parts[idx + 1].lower()
+        for cache in self.fuel_cache_dirs:
+            model_dir = os.path.join(cache, host, owner, 'models', name)
+            if not os.path.isdir(model_dir):
+                continue
+            versions = sorted(
+                (v for v in os.listdir(model_dir) if v.isdigit()), key=int, reverse=True
+            )
+            for ver in versions:
+                path = os.path.join(model_dir, ver, 'model.sdf')
+                if os.path.isfile(path):
+                    return path
+        return None
+
+    def resolve(self, uri: str) -> Optional[ET.Element]:
+        """Return the top-level <model> element for a URI, or None."""
+        uri = uri.strip()
+        if uri in self._cache:
+            return self._cache[uri]
+        path: Optional[str] = None
+        if uri.startswith('model://') or '://' not in uri:
+            candidate = os.path.join(self.models_dir, self.model_key(uri), 'model.sdf')
+            path = candidate if os.path.isfile(candidate) else None
+        elif uri.startswith('http'):
+            path = self._fuel_sdf_path(uri)
+        model_el = None
+        if path:
+            root = ET.parse(path).getroot()
+            model_el = root if root.tag == 'model' else root.find('model')
+        self._cache[uri] = model_el
+        return model_el
+
+
+def collect_model_primitives(
+    model_el: ET.Element,
+    t_parent: np.ndarray,
+    resolver: ModelResolver,
+    excluded_models: Set[str],
+    pose_override: Optional[np.ndarray] = None,
+    depth: int = 0,
+) -> List[Tuple[str, List[Primitive]]]:
+    """
+    Recursively collect world-frame collision primitives of a <model>.
+
+    Follows SDF frame semantics: link poses are relative to their model, nested
+    <model> and <include> poses are relative to the parent model. Returns a list
+    of (model_name, primitives) groups, one per (sub)model.
+    """
+    name = (model_el.get('name') or '').strip()
+    if depth > 8 or name in excluded_models:
+        return []
+    t_model = t_parent @ (
+        pose_override
+        if pose_override is not None
+        else pose_to_matrix(parse_pose(model_el.findtext('pose')))
+    )
+
+    groups: List[Tuple[str, List[Primitive]]] = []
+    own: List[Primitive] = []
+    for link in model_el.findall('link'):
+        own.extend(_link_primitives(link, t_model, name))
+    if own:
+        groups.append((name, own))
+
+    for sub in model_el.findall('model'):
+        groups.extend(
+            collect_model_primitives(sub, t_model, resolver, excluded_models, depth=depth + 1)
+        )
+    for inc in model_el.findall('include'):
+        groups.extend(_collect_include(inc, t_model, resolver, excluded_models, depth + 1))
+    return groups
+
+
+def _collect_include(
+    inc: ET.Element,
+    t_parent: np.ndarray,
+    resolver: ModelResolver,
+    excluded_models: Set[str],
+    depth: int,
+) -> List[Tuple[str, List[Primitive]]]:
+    uri = (inc.findtext('uri') or '').strip()
+    key = resolver.model_key(uri)
+    inc_name = (inc.findtext('name') or key).strip()
+    if not uri or key in excluded_models or inc_name in excluded_models:
+        return []
+
+    pose_el = inc.find('pose')
+    if pose_el is not None and pose_el.get('relative_to') not in (None, '', '__model__'):
+        logging.warning(
+            'Include "%s" uses pose relative_to="%s"; frame not resolvable, skipped.',
+            inc_name, pose_el.get('relative_to'),
+        )
+        return []
+    t_inc = pose_to_matrix(parse_pose(pose_el.text if pose_el is not None else None))
+
+    model_el = resolver.resolve(uri)
+    if model_el is not None:
+        return collect_model_primitives(
+            model_el, t_parent, resolver, excluded_models,
+            pose_override=t_inc, depth=depth,
+        )
+
+    fallback = FUEL_FALLBACK_PRIMITIVES.get(key.lower())
+    if fallback:
+        t_model = t_parent @ t_inc
+        return [(inc_name, [
+            (t_model @ pose_to_matrix(pose), gtype, params)
+            for pose, gtype, params in fallback
+        ])]
+
+    logging.warning('Could not resolve model URI "%s" (include "%s"); skipped.', uri, inc_name)
+    return []
 
 
 def _rasterize_box(
@@ -233,8 +370,7 @@ def _rasterize_cylinder(
 
 def _rasterize_primitives(
     grid: np.ndarray,
-    t_base: np.ndarray,
-    primitives: List[Tuple[np.ndarray, str, Tuple[Any, ...]]],
+    primitives: List[Primitive],
     model_name: str,
     x_min: float,
     y_min: float,
@@ -251,7 +387,7 @@ def _rasterize_primitives(
             has_mesh = True
             continue
         mesh_only = False
-        t_world = t_base @ t_local
+        t_world = t_local
         if gtype == 'box':
             _rasterize_box(
                 grid, t_world, params[0], params[1], params[2],
@@ -292,7 +428,7 @@ def build_occupancy_grid(
     if excluded_models is None:
         excluded_models = set(DEFAULT_EXCLUDED_MODELS)
 
-    model_collisions = load_model_collisions(models_dir)
+    resolver = ModelResolver(models_dir)
     root = ET.parse(world_sdf).getroot()
     world = root.find('world')
     if world is None:
@@ -302,32 +438,20 @@ def build_occupancy_grid(
     height = int(round((y_max - y_min) / resolution))
     grid = np.zeros((height, width), dtype=bool)
 
-    processed_models = 0
+    identity = np.eye(4, dtype=np.float64)
+    groups: List[Tuple[str, List[Primitive]]] = []
     for inc in world.findall('include'):
-        uri = (inc.findtext('uri') or '').replace('model://', '').strip()
-        if not uri or uri in excluded_models:
-            continue
-        primitives = model_collisions.get(uri)
-        if not primitives:
-            continue
-        t_inc = pose_to_matrix(parse_pose(inc.findtext('pose')))
-        processed_models += 1
-        _rasterize_primitives(
-            grid, t_inc, primitives, uri,
-            x_min, y_min, resolution, z_low, z_high, floor_cutoff,
+        groups.extend(_collect_include(inc, identity, resolver, excluded_models, depth=0))
+    for model_el in world.findall('model'):
+        groups.extend(
+            collect_model_primitives(model_el, identity, resolver, excluded_models)
         )
 
-    for model_el in world.findall('model'):
-        model_name = (model_el.get('name') or '').strip()
-        if not model_name or model_name in excluded_models:
-            continue
-        primitives = _extract_model_primitives(model_el, model_name)
-        if not primitives:
-            continue
-        t_model = pose_to_matrix(parse_pose(model_el.findtext('pose')))
+    processed_models = 0
+    for model_name, primitives in groups:
         processed_models += 1
         _rasterize_primitives(
-            grid, t_model, primitives, model_name,
+            grid, primitives, model_name,
             x_min, y_min, resolution, z_low, z_high, floor_cutoff,
         )
 
