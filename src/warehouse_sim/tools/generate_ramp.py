@@ -13,7 +13,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Generate the mezzanine ramp model and the shared navigation-layers file.
+"""
+Generate the mezzanine ramp model and the shared navigation-layers file.
 
 Single source of truth for the ramp that replaces the mezzanine staircase.
 

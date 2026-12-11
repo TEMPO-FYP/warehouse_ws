@@ -13,7 +13,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Remove the mezzanine staircase from the Distribution_Warehouse model.
+"""
+Remove the mezzanine staircase from the Distribution_Warehouse model.
 
 Run AFTER tools/shrink_warehouse.py and tools/simplify_warehouse.py (idempotent):
 
@@ -36,6 +37,7 @@ import argparse
 import os
 import re
 import sys
+from typing import Optional, Tuple
 import xml.etree.ElementTree as ET
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -110,8 +112,8 @@ def _box_xml(name: str, x0: float, x1: float, y0: float, y1: float, z0: float, z
 
 def _box_extent(block: str):
     col = ET.fromstring(block.strip())
-    p = [float(v) for v in col.findtext('pose').split()]
-    s = [float(v) for v in col.findtext('geometry/box/size').split()]
+    p = [float(v) for v in (col.findtext('pose') or '').split()]
+    s = [float(v) for v in (col.findtext('geometry/box/size') or '').split()]
     return [(p[i] - s[i] / 2, p[i] + s[i] / 2) for i in range(3)]
 
 
@@ -121,11 +123,11 @@ def edit_sdf(sdf_path: str) -> bool:
     if MARKER in text:
         return False
 
-    south_rail = None
+    south_rail: Optional[Tuple[float, float, float, float, float, float]] = None
     rail_z = (RAIL_Z_CENTER - RAIL_HEIGHT / 2, RAIL_Z_CENTER + RAIL_HEIGHT / 2)
     seen = set()
 
-    def fix(m: 're.Match') -> str:
+    def fix(m: 're.Match[str]') -> str:
         nonlocal south_rail
         name, block = m.group(1), m.group(0)
         seen.add(name)
@@ -144,7 +146,7 @@ def edit_sdf(sdf_path: str) -> bool:
 
     text = COLLISION_RE.sub(fix, text)
     missing = (REMOVE_COLLIDERS | {SOUTH_RAIL, EAST_RAIL}) - seen
-    if missing:
+    if missing or south_rail is None:
         raise RuntimeError(f'expected colliders not found in {sdf_path}: {sorted(missing)}')
 
     comment = '<!-- Added by tools/remove_stairs.py: stair opening fill + railing visuals -->'

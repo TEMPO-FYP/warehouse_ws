@@ -14,7 +14,9 @@
   <depend>ros_gz_bridge</depend>
   <depend>ros2launch</depend>
   <depend>rosgraph_msgs</depend>
+  <depend>sensor_msgs</depend>
   <depend>tf2_msgs</depend>
+  <depend>tf2_ros</depend>
 
   <exec_depend>nav2_lifecycle_manager</exec_depend>
   <exec_depend>nav2_map_server</exec_depend>

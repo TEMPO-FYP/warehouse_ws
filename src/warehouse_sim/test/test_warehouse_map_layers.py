@@ -22,7 +22,7 @@ from typing import List, Optional, Tuple
 
 import numpy as np
 import pytest
-import yaml
+import yaml  # type: ignore[import-untyped]
 
 PKG = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 sys.path.insert(0, os.path.join(PKG, 'tools'))

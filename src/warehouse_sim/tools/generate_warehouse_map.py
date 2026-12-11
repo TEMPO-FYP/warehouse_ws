@@ -436,7 +436,7 @@ def build_occupancy_grid(
     floor_cutoff: float = 0.095,
     excluded_models: Optional[Set[str]] = None,
 ) -> Tuple[np.ndarray, int]:
-    """Rasterize world SDF <include> and inline <model> collisions into a boolean occupancy grid."""
+    """Rasterize world SDF <include> and inline <model> collisions into a boolean grid."""
     if excluded_models is None:
         excluded_models = set(DEFAULT_EXCLUDED_MODELS)
 
@@ -472,7 +472,7 @@ def build_occupancy_grid(
 
 def load_layers(path: str) -> Dict[str, Any]:
     """Load the navigation-layers file written by tools/generate_ramp.py."""
-    import yaml  # local import: only needed for layered maps
+    import yaml  # type: ignore[import-untyped]  # only needed for layered maps
     with open(path, 'r', encoding='utf-8') as f:
         return yaml.safe_load(f) or {}
 
@@ -552,10 +552,11 @@ def build_layered_grid(
             continue
         level_grid, _ = band_grid(float(level['z']))
         portals = level.get('portals', []) or []
+        shape = (int(grid.shape[0]), int(grid.shape[1]))
         for rect in level['footprint']:
-            inside = _rect_mask(grid.shape, rect, x_min, y_min, resolution)
+            inside = _rect_mask(shape, rect, x_min, y_min, resolution)
             grid = np.where(inside, level_grid, grid)
-            grid |= _perimeter_mask(grid.shape, rect, portals, x_min, y_min, resolution)
+            grid |= _perimeter_mask(shape, rect, portals, x_min, y_min, resolution)
     return grid, count
 
 
