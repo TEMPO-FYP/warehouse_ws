@@ -32,6 +32,16 @@ FUEL_FALLBACK_PRIMITIVES = {
 
 Primitive = Tuple[np.ndarray, str, Tuple[Any, ...]]
 
+# <collision> elements whose name starts with this are drivable surfaces (see
+# tools/generate_ramp.py) and are never rasterized as obstacles.
+DRIVABLE_PREFIX = 'drivable_'
+
+# Obstacles are taken from this height band above each level's floor.
+BAND_LOW_ABOVE_FLOOR = 0.10
+BAND_HIGH_ABOVE_FLOOR = 1.00
+FLOOR_CUTOFF_ABOVE_FLOOR = 0.095
+PERIMETER_THICKNESS = 0.10
+
 
 def parse_pose(text: Optional[str]) -> Tuple[float, float, float, float, float, float]:
     """Parse an SDF '<pose>x y z r p y</pose>' string into 6 floats."""
@@ -65,6 +75,8 @@ def _link_primitives(link: ET.Element, t_model: np.ndarray, model_name: str) -> 
     primitives: List[Primitive] = []
     t_link = t_model @ pose_to_matrix(parse_pose(link.findtext('pose')))
     for col in link.findall('collision'):
+        if (col.get('name') or '').startswith(DRIVABLE_PREFIX):
+            continue  # surfaces robots drive on (ramps, landings) are not obstacles
         t_local = t_link @ pose_to_matrix(parse_pose(col.findtext('pose')))
         geom = col.find('geometry')
         if geom is None:
@@ -458,6 +470,95 @@ def build_occupancy_grid(
     return grid, processed_models
 
 
+def load_layers(path: str) -> Dict[str, Any]:
+    """Load the navigation-layers file written by tools/generate_ramp.py."""
+    import yaml  # local import: only needed for layered maps
+    with open(path, 'r', encoding='utf-8') as f:
+        return yaml.safe_load(f) or {}
+
+
+def _rect_mask(
+    shape: Tuple[int, int], rect: List[float], x_min: float, y_min: float, resolution: float,
+) -> np.ndarray:
+    """Boolean mask of grid cells whose centres lie inside [x0, x1, y0, y1]."""
+    height, width = shape
+    xs = x_min + (np.arange(width) + 0.5) * resolution
+    ys = y_min + (np.arange(height) + 0.5) * resolution
+    in_x = (xs >= rect[0]) & (xs <= rect[1])
+    in_y = (ys >= rect[2]) & (ys <= rect[3])
+    return np.outer(in_y, in_x)
+
+
+def _perimeter_mask(
+    shape: Tuple[int, int],
+    rect: List[float],
+    portals: List[List[float]],
+    x_min: float,
+    y_min: float,
+    resolution: float,
+    thickness: float = PERIMETER_THICKNESS,
+) -> np.ndarray:
+    """Band of `thickness` just inside `rect`'s boundary, minus the portal segments."""
+    x0, x1, y0, y1 = rect
+    inner = [x0 + thickness, x1 - thickness, y0 + thickness, y1 - thickness]
+    band = (_rect_mask(shape, rect, x_min, y_min, resolution)
+            & ~_rect_mask(shape, inner, x_min, y_min, resolution))
+    for px0, py0, px1, py1 in portals:
+        opening = [min(px0, px1) - thickness, max(px0, px1) + thickness,
+                   min(py0, py1) - thickness, max(py0, py1) + thickness]
+        if px0 != px1:  # horizontal segment: only widen across it, not along it
+            opening[0], opening[1] = min(px0, px1), max(px0, px1)
+        if py0 != py1:
+            opening[2], opening[3] = min(py0, py1), max(py0, py1)
+        band &= ~_rect_mask(shape, opening, x_min, y_min, resolution)
+    return band
+
+
+def build_layered_grid(
+    world_sdf: str,
+    models_dir: str,
+    layers: Dict[str, Any],
+    x_min: float = -32.5,
+    x_max: float = 32.5,
+    y_min: float = -9.0,
+    y_max: float = 44.0,
+    resolution: float = 0.05,
+) -> Tuple[np.ndarray, int]:
+    """
+    Compose one 2D grid describing every drivable level.
+
+    Nav2 plans on a single top-view grid, so each (x, y) cell must describe the one
+    surface a robot can be on there. Outside every raised level's footprint the
+    ground-floor height band is used. Inside a footprint the band above *that*
+    level's floor is used instead (so e.g. the offices under the mezzanine vanish),
+    and the footprint is fenced with a lethal perimeter except at its portals, so
+    the only connection between levels is the ramp leading to a portal.
+    """
+    levels = layers.get('levels', {}) or {}
+    ground_z = float((levels.get('ground') or {}).get('z', 0.0))
+
+    def band_grid(floor_z: float) -> Tuple[np.ndarray, int]:
+        return build_occupancy_grid(
+            world_sdf=world_sdf, models_dir=models_dir,
+            x_min=x_min, x_max=x_max, y_min=y_min, y_max=y_max, resolution=resolution,
+            z_low=floor_z + BAND_LOW_ABOVE_FLOOR,
+            z_high=floor_z + BAND_HIGH_ABOVE_FLOOR,
+            floor_cutoff=floor_z + FLOOR_CUTOFF_ABOVE_FLOOR,
+        )
+
+    grid, count = band_grid(ground_z)
+    for name, level in levels.items():
+        if name == 'ground' or not level.get('footprint'):
+            continue
+        level_grid, _ = band_grid(float(level['z']))
+        portals = level.get('portals', []) or []
+        for rect in level['footprint']:
+            inside = _rect_mask(grid.shape, rect, x_min, y_min, resolution)
+            grid = np.where(inside, level_grid, grid)
+            grid |= _perimeter_mask(grid.shape, rect, portals, x_min, y_min, resolution)
+    return grid, count
+
+
 def write_ros_map(
     grid: np.ndarray,
     output_dir: str,
@@ -520,17 +621,26 @@ def main() -> int:
     parser.add_argument('--x-max', type=float, default=32.5)
     parser.add_argument('--y-min', type=float, default=-9.0)
     parser.add_argument('--y-max', type=float, default=44.0)
+    parser.add_argument(
+        '--layers',
+        default=os.path.join(default_ws_src, 'warehouse_sim', 'maps', 'warehouse_map_layers.yaml'),
+        help='Navigation-layers file (tools/generate_ramp.py). Ignored if missing.',
+    )
+    parser.add_argument('--no-layers', action='store_true',
+                        help='Single ground-floor height band only (legacy behaviour).')
     args = parser.parse_args()
 
-    grid, count = build_occupancy_grid(
-        world_sdf=args.world_sdf,
-        models_dir=args.models_dir,
-        x_min=args.x_min,
-        x_max=args.x_max,
-        y_min=args.y_min,
-        y_max=args.y_max,
-        resolution=args.resolution,
-    )
+    bounds = {'x_min': args.x_min, 'x_max': args.x_max, 'y_min': args.y_min,
+              'y_max': args.y_max, 'resolution': args.resolution}
+    if not args.no_layers and os.path.isfile(args.layers):
+        print(f'Using navigation layers: {args.layers}')
+        grid, count = build_layered_grid(
+            args.world_sdf, args.models_dir, load_layers(args.layers), **bounds
+        )
+    else:
+        grid, count = build_occupancy_grid(
+            world_sdf=args.world_sdf, models_dir=args.models_dir, **bounds
+        )
     pgm_path, yaml_path = write_ros_map(
         grid=grid,
         output_dir=args.output_dir,

@@ -305,67 +305,27 @@
           </box>
         </geometry>
       </collision>
-      <collision name="stairsmetal002_collider_box">
-        <pose>-17.423519 8.967621 5.437622 0.0 0.0 0.0</pose>
-        <geometry>
-          <box>
-            <size>0.061687 8.759787 1.120139</size>
-          </box>
-        </geometry>
-      </collision>
       <collision name="stairsmetal (1)004_collider_box">
-        <pose>-24.647566 4.609578 5.437623 0.0 0.0 0.0</pose>
+        <pose>-23.692878 4.609578 5.437623 0.0 0.0 0.0</pose>
         <geometry>
           <box>
-            <size>14.396378 0.061687 1.120139</size>
+            <size>16.305755 0.061687 1.120139</size>
           </box>
         </geometry>
       </collision>
-      <collision name="stairsmetal002_collider_box.001">
-        <pose>-15.567365 22.503052 5.375848 0.0 0.0 0.0</pose>
+      <collision name="east_rail_south">
+        <pose>-15.570000 15.590000 5.375848 0.0 0.0 0.0</pose>
         <geometry>
           <box>
-            <size>0.05726 18.476784 1.243688</size>
+            <size>0.060000 22.020000 1.243688</size>
           </box>
         </geometry>
       </collision>
-      <collision name="stairsmetal003_collider_box">
-        <pose>-16.5 7.908711 0.101603 0.0 0.0 0.0</pose>
+      <collision name="east_rail_north">
+        <pose>-15.570000 30.270000 5.375848 0.0 0.0 0.0</pose>
         <geometry>
           <box>
-            <size>1.799999 5.725052 5.080006</size>
-          </box>
-        </geometry>
-      </collision>
-      <collision name="stairsmetal002_collider_box.002">
-        <pose>-15.570251 10.697059 3.102405 0.726581 -0.0 0.0</pose>
-        <geometry>
-          <box>
-            <size>0.063033 7.635524 0.888999</size>
-          </box>
-        </geometry>
-      </collision>
-      <collision name="stairsmetal002_collider_box.003">
-        <pose>-15.570251 7.842681 0.385799 0.0 -0.0 0.0</pose>
-        <geometry>
-          <box>
-            <size>0.063033 0.59361 1.053576</size>
-          </box>
-        </geometry>
-      </collision>
-      <collision name="stairsmetal002_collider_box.004">
-        <pose>-17.426073 10.697059 3.102405 0.726581 -0.0 0.0</pose>
-        <geometry>
-          <box>
-            <size>0.063033 7.635524 0.888999</size>
-          </box>
-        </geometry>
-      </collision>
-      <collision name="stairsmetal002_collider_box.005">
-        <pose>-17.426073 7.842681 0.385799 0.0 -0.0 0.0</pose>
-        <geometry>
-          <box>
-            <size>0.063033 0.59361 1.053576</size>
+            <size>0.060000 2.940000 1.243688</size>
           </box>
         </geometry>
       </collision>
@@ -563,6 +523,63 @@
           </box>
         </geometry>
       </collision>
+      <!-- Added by tools/remove_stairs.py: stair opening fill + railing visuals -->
+      <collision name="stair_void_fill">
+        <pose>-16.525000 9.090000 2.538100 0.0 0.0 0.0</pose>
+        <geometry>
+          <box>
+            <size>1.850000 8.820000 5.076200</size>
+          </box>
+        </geometry>
+      </collision>
+      <visual name="stair_void_fill_visual">
+        <pose>-16.525000 9.090000 2.538100 0.0 0.0 0.0</pose>
+        <geometry>
+          <box>
+            <size>1.850000 8.820000 5.076200</size>
+          </box>
+        </geometry>
+        <material>
+          <ambient>0.35 0.37 0.4 1</ambient>
+          <diffuse>0.5 0.52 0.55 1</diffuse>
+        </material>
+      </visual>
+      <visual name="south_rail_visual">
+        <pose>-23.692878 4.609578 5.437623 0.0 0.0 0.0</pose>
+        <geometry>
+          <box>
+            <size>16.305755 0.061687 1.120139</size>
+          </box>
+        </geometry>
+        <material>
+          <ambient>0.35 0.37 0.4 1</ambient>
+          <diffuse>0.5 0.52 0.55 1</diffuse>
+        </material>
+      </visual>
+      <visual name="east_rail_south_visual">
+        <pose>-15.570000 15.590000 5.375848 0.0 0.0 0.0</pose>
+        <geometry>
+          <box>
+            <size>0.060000 22.020000 1.243688</size>
+          </box>
+        </geometry>
+        <material>
+          <ambient>0.35 0.37 0.4 1</ambient>
+          <diffuse>0.5 0.52 0.55 1</diffuse>
+        </material>
+      </visual>
+      <visual name="east_rail_north_visual">
+        <pose>-15.570000 30.270000 5.375848 0.0 0.0 0.0</pose>
+        <geometry>
+          <box>
+            <size>0.060000 2.940000 1.243688</size>
+          </box>
+        </geometry>
+        <material>
+          <ambient>0.35 0.37 0.4 1</ambient>
+          <diffuse>0.5 0.52 0.55 1</diffuse>
+        </material>
+      </visual>
     </link>
   </model>
 </sdf>
