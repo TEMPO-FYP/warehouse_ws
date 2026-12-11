@@ -779,6 +779,26 @@ def test_husky_a200_cargo_pose_alias_and_top_plate_surface_z():
             rclpy.shutdown()
 
 
+def test_place_surface_z_is_relative_to_the_fixtures_floor():
+    """Verify fixture_surface_z is added to the floor the fixture stands on (ground/mezzanine)."""
+    rclpy.init()
+    node = _init_node_with_poses()
+    try:
+        assert node._nav_layers is not None
+        ground_pedestal = (-15.3, 0.87, 0.35, (0.0, 0.0, 0.0, 1.0))
+        mezz_pedestal = (-24.0, 20.0, 5.43, (0.0, 0.0, 0.0, 1.0))
+        _, _, ground_z, _ = node._resolve_place_target('test_pedestal_1', ground_pedestal)
+        _, _, mezz_z, _ = node._resolve_place_target('test_pedestal_10', mezz_pedestal)
+        assert ground_z == pytest.approx(0.700)
+        assert mezz_z == pytest.approx(5.0762 + 0.700)
+        conveyor = (-4.50, 11.00, 0.0, (0.0, 0.0, 0.0, 1.0))
+        assert node._resolve_place_target('conveyor_belt', conveyor)[2] == pytest.approx(0.505)
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
 def test_ensure_aligned_accepts_immediately_when_moveit_ik_reachable():
     """Verify MoveIt IK skips Nav2 and pulses even outside legacy rigid heuristic."""
     rclpy.init()

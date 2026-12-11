@@ -19,6 +19,9 @@ to execute chain ``i`` from its current position:
 
     C[i][j] = sum(travel legs) / speed_j + sum(manipulation action durations)
 
+A travel leg is the straight-line distance, or, between floors (ground and
+mezzanine), the distance via the ramp (``WorldModel.travel_distance``).
+
 A pair is forbidden (``inf``) if robot ``j`` lacks a required skill, the
 object exceeds its payload, it is not active, or (for a stationary arm) a
 pick/place target is outside its reach. The Hungarian algorithm then finds the
@@ -200,6 +203,7 @@ def chain_cost(
     speed = robot.speed_m_s if robot.speed_m_s is not None else cfg.default_speed_m_s
     mobile = robot.is_mobile
     pos = world.position_of(robot.robot_id)
+    level = world.level_of(robot.robot_id)
     total = 0.0
 
     for subtask in chain.subtasks:
@@ -216,9 +220,10 @@ def chain_cost(
         target_xy = world.position_of(target)
         if mobile:
             if target_xy is not None:
+                target_level = world.level_of(target)
                 if pos is not None and speed > 0.0:
-                    total += _dist(pos, target_xy) / speed
-                pos = target_xy
+                    total += world.travel_distance(pos, level, target_xy, target_level) / speed
+                pos, level = target_xy, target_level
         elif skill in ('pick', 'place') and target_xy is not None and pos is not None:
             reach = _dist(pos, target_xy)
             if reach > cfg.stationary_reach_m:

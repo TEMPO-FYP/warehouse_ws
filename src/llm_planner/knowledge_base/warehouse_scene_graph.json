@@ -7,7 +7,7 @@
       "total_zones": 4,
       "total_fixtures": 12,
       "total_objects": 11,
-      "skipped_infrastructure": 2
+      "skipped_infrastructure": 3
     },
     "inter_zone_distances_m": {
       "mezzanine": {
@@ -38,7 +38,7 @@
     "zones": {
       "mezzanine": {
         "name": "Mezzanine (Upper Floor)",
-        "description": "Elevated upper floor at z = 5.05 m above the ground-floor offices on the west side of the building, reached only by the staircase at x = -16.5, y = 5..11. Holds 2 pick-and-place pedestals, each with one graspable box. Ground robots cannot navigate here (not part of the 2D navigation map).",
+        "description": "Elevated upper floor at z = 5.05 m above the ground-floor offices on the west side of the building, reached by a 12-degree drivable ramp along its east edge (foot at x = -14.2, y = 2.5 on the ground floor; top landing at y = 26.4..29.0) that enters the mezzanine through a gap in its east railing at y = 27.7. Holds 2 pick-and-place pedestals, each with one graspable box. Wheeled robots can navigate here via the ramp; travel to and from the ground floor is about 30 m longer than the straight-line distance.",
         "bounds": {
           "x_min": -30.5,
           "x_max": -15.5,
@@ -483,7 +483,7 @@
       },
       "north_floor": {
         "name": "North Floor",
-        "description": "Northern ground floor between the mezzanine staircase and the east wall, with 3 pick-and-place pedestals, each holding one graspable box. The loading-dock door and ramp in the north wall (x = 0.5) lead to a parked shipping container outside.",
+        "description": "Northern ground floor between the mezzanine ramp and the east wall, with 3 pick-and-place pedestals, each holding one graspable box. The loading-dock door and ramp in the north wall (x = 0.5) lead to a parked shipping container outside.",
         "bounds": {
           "x_min": -15.5,
           "x_max": 7.2,

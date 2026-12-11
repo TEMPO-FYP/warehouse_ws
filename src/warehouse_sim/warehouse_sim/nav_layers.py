@@ -159,6 +159,39 @@ class NavLayers:
             z = np.where(_in_rect(x_arr, y_arr, ramp.landing), self.level_z(ramp.upper), z)
         return float(z) if z.ndim == 0 else z
 
+    def level_for_point(self, x: float, y: float, z: float) -> str:
+        """Name of the level an entity at (x, y, z) stands on (see ``floor_z_for_point``)."""
+        best, best_z = self.ground, self.level_z(self.ground)
+        for lvl in self.levels.values():
+            if best_z < lvl.z <= z + 1e-6 and any(_in_rect(x, y, r) for r in lvl.footprint):
+                best, best_z = lvl.name, lvl.z
+        return best
+
+    def travel_distance(
+        self, a: Tuple[float, float], a_level: str, b: Tuple[float, float], b_level: str,
+    ) -> float:
+        """
+        Driving distance estimate between two points that may be on different levels.
+
+        Same level: straight line. Different levels: via the shortest connecting ramp,
+        ``|a -> foot| + ramp length + |top -> b|`` (or the reverse when going down).
+        Falls back to the straight line if no ramp connects the two levels.
+        """
+        straight = math.hypot(a[0] - b[0], a[1] - b[1])
+        if a_level == b_level:
+            return straight
+        best = math.inf
+        for ramp in self.ramps:
+            if (a_level, b_level) == (ramp.lower, ramp.upper):
+                start, end = ramp.foot_point, ramp.top_point
+            elif (a_level, b_level) == (ramp.upper, ramp.lower):
+                start, end = ramp.top_point, ramp.foot_point
+            else:
+                continue
+            best = min(best, math.hypot(a[0] - start[0], a[1] - start[1]) + ramp.length_m
+                       + math.hypot(end[0] - b[0], end[1] - b[1]))
+        return best if math.isfinite(best) else straight
+
     def floor_z_for_point(self, x: float, y: float, z: float) -> float:
         """
         Floor height of a level-supported entity at (x, y, z): the highest floor at or below z.
@@ -166,11 +199,7 @@ class NavLayers:
         Used for fixtures, whose own pose z tells which level they stand on even where a
         lower floor (e.g. the ground under the mezzanine edge) shares the same (x, y).
         """
-        candidates = [self.level_z(self.ground)]
-        for lvl in self.levels.values():
-            if lvl.z <= z + 1e-6 and any(_in_rect(x, y, r) for r in lvl.footprint):
-                candidates.append(lvl.z)
-        return max(candidates)
+        return self.level_z(self.level_for_point(x, y, z))
 
 
 def ground_hit_mask(

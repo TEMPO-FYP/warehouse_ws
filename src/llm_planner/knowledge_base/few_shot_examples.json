@@ -633,10 +633,39 @@
     },
     {
       "id": "plan_013",
-      "instruction": "Bring the box from the pedestal on the mezzanine to the conveyor belt.",
+      "instruction": "Bring the box from pedestal 10 on the mezzanine to the conveyor belt.",
       "output": {
-        "status": "infeasible",
-        "reason": "The mezzanine pedestals (test_pedestal_9, test_pedestal_10) are on the elevated upper floor at z = 5.05 m, which ground robots cannot navigate to; no robot in the fleet can reach test_block_9 or test_block_10."
+        "status": "ok",
+        "subtasks": [
+          {
+            "id": "T1",
+            "description": "Navigate up the mezzanine ramp to test_pedestal_10 in mezzanine.",
+            "required_skills": ["navigate_to"],
+            "args": { "location": "test_pedestal_10" },
+            "dependencies": []
+          },
+          {
+            "id": "T2",
+            "description": "Pick up test_block_10 from test_pedestal_10.",
+            "required_skills": ["pick"],
+            "args": { "object": "test_block_10" },
+            "dependencies": ["T1"]
+          },
+          {
+            "id": "T3",
+            "description": "Navigate down the mezzanine ramp to conveyor_belt.",
+            "required_skills": ["navigate_to"],
+            "args": { "location": "conveyor_belt" },
+            "dependencies": ["T2"]
+          },
+          {
+            "id": "T4",
+            "description": "Place test_block_10 on conveyor_belt.",
+            "required_skills": ["place"],
+            "args": { "object": "test_block_10", "location": "conveyor_belt" },
+            "dependencies": ["T3"]
+          }
+        ]
       }
     }
   ]

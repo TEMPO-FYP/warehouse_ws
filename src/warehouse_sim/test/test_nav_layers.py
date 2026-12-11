@@ -67,6 +67,22 @@ def test_floor_z_for_fixtures(layers) -> None:
     assert layers.floor_z_for_point(-24.0, 20.0, 0.35) == pytest.approx(0.0)
 
 
+def test_travel_distance_goes_via_the_ramp(layers) -> None:
+    ramp = layers.ramps[0]
+    spawn, pedestal = (0.0, -3.0), (-24.0, 20.0)
+    assert layers.level_for_point(*pedestal, 5.43) == 'mezzanine'
+    assert layers.level_for_point(*spawn, 0.13) == 'ground'
+    up = layers.travel_distance(spawn, 'ground', pedestal, 'mezzanine')
+    expected = (math.dist(spawn, ramp.foot_point) + ramp.length_m
+                + math.dist(ramp.top_point, pedestal))
+    assert up == pytest.approx(expected)
+    assert up > math.dist(spawn, pedestal) + 10.0
+    assert layers.travel_distance(pedestal, 'mezzanine', spawn, 'ground') == pytest.approx(up)
+    assert layers.travel_distance(spawn, 'ground', (3.0, 1.0), 'ground') == pytest.approx(5.0)
+    assert layers.travel_distance(spawn, 'ground', pedestal, 'attic') == \
+        pytest.approx(math.dist(spawn, pedestal))
+
+
 def test_ground_hit_mask_keeps_walls(layers) -> None:
     pts = np.array([
         [-14.2, 14.0, (14.0 - layers.ramps[0].y_foot) * TAN12],   # on the incline
