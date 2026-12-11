@@ -7,6 +7,7 @@ path resolution, and environment loading live here.
 
 import os
 from pathlib import Path
+from typing import Optional
 
 
 def _load_env_file(env_path: str) -> None:
@@ -69,6 +70,27 @@ GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.1-flash-lite")
 
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY")
 GROQ_MODEL = os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b")
+
+OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY")
+OPENROUTER_MODEL = os.environ.get("OPENROUTER_MODEL", "openrouter/free")
+OPENROUTER_BASE_URL = os.environ.get(
+    "OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"
+)
+
+
+def get_default_model(provider: Optional[str] = None) -> str:
+    """Return the configured default model for `provider` (or `LLM_PROVIDER`)."""
+    selected = (provider or LLM_PROVIDER or "gemini").strip().lower()
+    if selected == "gemini":
+        return GEMINI_MODEL
+    if selected == "groq":
+        return GROQ_MODEL
+    if selected == "openrouter":
+        return OPENROUTER_MODEL
+    return GEMINI_MODEL
+
+
+DEFAULT_MODEL = get_default_model()
 
 # Retry configuration
 MAX_RETRIES = 3

@@ -15,9 +15,7 @@ import sys
 from typing import Any, Dict, List, Optional
 
 from llm_planner.config import (
-    GEMINI_MODEL,
-    GROQ_MODEL,
-    LLM_PROVIDER,
+    DEFAULT_MODEL,
     MAX_RETRIES,
     get_knowledge_base_dir,
 )
@@ -31,8 +29,6 @@ from llm_planner.taxonomy_prompt_builder import (
     load_taxonomy_exemplars,
 )
 from llm_planner.taxonomy_validator import validate_taxonomy_classification
-
-DEFAULT_MODEL = GEMINI_MODEL if LLM_PROVIDER == "gemini" else GROQ_MODEL
 
 logger = logging.getLogger(__name__)
 

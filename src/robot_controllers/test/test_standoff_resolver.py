@@ -175,3 +175,63 @@ def test_preferred_approach_angles_selects_broadside_over_bumper(tmp_path: Path)
     assert math.isclose(gx2, 4.0, abs_tol=1e-6)
     assert math.isclose(gy2, 3.20, abs_tol=1e-6)
     assert math.isclose(yaw2, math.pi / 2.0, abs_tol=1e-6)
+
+
+def test_forbidden_zones_avoids_occupied_side_of_target(tmp_path: Path):
+    """Verify forbidden_zones skips occupied side and picks clear side of target."""
+    occ_mask = np.zeros((80, 80), dtype=bool)
+    occ = _make_synthetic_map(tmp_path, occ_mask, res=0.1)
+
+    # Robot starts west at (2.0, 4.0), which normally picks (3.20, 4.0).
+    # Put an active exclusion zone over that west spot.
+    forbidden = [(3.20, 4.0, 1.13)]
+    res = occ.find_standoff_pose_checked(
+        tx=4.0,
+        ty=4.0,
+        target_yaw=0.0,
+        robot_x=2.0,
+        robot_y=4.0,
+        preferred_dist=0.80,
+        clearance_radius=0.35,
+        forbidden_zones=forbidden,
+    )
+    assert res is not None
+    gx, gy, _ = res
+    assert math.hypot(gx - 3.20, gy - 4.0) >= 1.13 - 1e-6
+
+    # When the entire search annulus is inside a forbidden zone, checked variant returns None.
+    blocked_all = occ.find_standoff_pose_checked(
+        tx=4.0,
+        ty=4.0,
+        target_yaw=0.0,
+        robot_x=2.0,
+        robot_y=4.0,
+        preferred_dist=0.80,
+        clearance_radius=0.35,
+        forbidden_zones=[(4.0, 4.0, 3.0)],
+    )
+    assert blocked_all is None
+
+
+def test_conveyor_belt_wide_anchors_avoid_robot_base_and_other_robot():
+    """Verify wide belt anchor finds free spot clear of Husky and robot_base."""
+    occ = _get_warehouse_map()
+    # Husky already claimed (-4.29, 10.13) on the belt center.
+    forbidden = [(-4.29, 10.13, 1.13)]
+    res = occ.find_standoff_pose_checked(
+        tx=-2.90,
+        ty=11.00,
+        target_yaw=0.0,
+        robot_x=0.37,
+        robot_y=19.22,
+        preferred_dist=0.82,
+        clearance_radius=0.36,
+        max_standoff_dist=1.02,
+        forbidden_zones=forbidden,
+    )
+    assert res is not None
+    gx, gy, _ = res
+    assert occ.is_world_free(gx, gy, 0.36)
+    assert math.hypot(gx - (-4.29), gy - 10.13) >= 1.13 - 1e-6
+    # Ensure spot is not colliding with stationary robot_base around (-4.5, 11.75).
+    assert gx > -4.0 or gy < 11.0

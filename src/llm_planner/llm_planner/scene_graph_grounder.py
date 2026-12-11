@@ -19,15 +19,12 @@ import re
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from llm_planner.config import (
-    GEMINI_MODEL,
-    GROQ_MODEL,
-    LLM_PROVIDER,
+    DEFAULT_MODEL,
     get_knowledge_base_dir,
 )
 from llm_planner.llm_client import call_llm_chat, get_client
 
 logger = logging.getLogger(__name__)
-DEFAULT_MODEL = GEMINI_MODEL if LLM_PROVIDER == "gemini" else GROQ_MODEL
 
 _CACHED_SCENE_GRAPH: Optional[Dict[str, Any]] = None
 
