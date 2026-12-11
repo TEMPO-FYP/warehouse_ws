@@ -61,27 +61,38 @@ class ScanGroundFilter(Node):
         self._tolerance = float(self.get_parameter('tolerance').value)
 
         self._tf_buffer = tf2_ros.Buffer()
-        self._tf_listener = tf2_ros.TransformListener(self._tf_buffer, self)
+        # The listener needs its own thread: a lookup that waits inside the scan callback
+        # would otherwise block the executor that delivers the TF messages it waits for.
+        self._tf_listener = tf2_ros.TransformListener(self._tf_buffer, self, spin_thread=True)
         self._pub = self.create_publisher(
             LaserScan, str(self.get_parameter('scan_out').value), qos_profile_sensor_data)
         self.create_subscription(
             LaserScan, str(self.get_parameter('scan_in').value), self._on_scan,
             qos_profile_sensor_data)
-        self._warned_tf = False
+        self._passed_through = 0
+
+    def _lookup(self, msg: LaserScan):
+        """Transform at the scan stamp, else the latest one (error is a few mm at 1 m/s)."""
+        frame = msg.header.frame_id
+        try:
+            return self._tf_buffer.lookup_transform(
+                self._target, frame, Time.from_msg(msg.header.stamp),
+                timeout=Duration(seconds=0.02))
+        except tf2_ros.TransformException:
+            return self._tf_buffer.lookup_transform(self._target, frame, Time())
 
     def _on_scan(self, msg: LaserScan) -> None:
         if self._layers is None:
             self._pub.publish(msg)
             return
         try:
-            tf = self._tf_buffer.lookup_transform(
-                self._target, msg.header.frame_id, Time.from_msg(msg.header.stamp),
-                timeout=Duration(seconds=0.05))
-        except Exception as exc:  # TF not ready yet or stamp too old: pass the scan through
-            if not self._warned_tf:
-                self.get_logger().warn(f'TF {self._target}<-{msg.header.frame_id} '
-                                       f'unavailable ({exc}); passing scans through.')
-                self._warned_tf = True
+            tf = self._lookup(msg)
+        except tf2_ros.TransformException as exc:  # TF not ready yet: pass the scan through
+            self._passed_through += 1
+            if self._passed_through % 200 == 1:
+                self.get_logger().warn(
+                    f'TF {self._target}<-{msg.header.frame_id} unavailable ({exc}); '
+                    f'passing scans through unfiltered ({self._passed_through} so far).')
             self._pub.publish(msg)
             return
         q = tf.transform.rotation
