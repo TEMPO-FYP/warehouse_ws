@@ -18,6 +18,7 @@
   <exec_depend>clearpath_control</exec_depend>
   <exec_depend>clearpath_generator_common</exec_depend>
   <exec_depend>clearpath_generator_gz</exec_depend>
+  <exec_depend>clearpath_gz</exec_depend>
   <exec_depend>clearpath_manipulators</exec_depend>
   <exec_depend>clearpath_manipulators_description</exec_depend>
   <exec_depend>clearpath_nav2_demos</exec_depend>

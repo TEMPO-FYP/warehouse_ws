@@ -217,6 +217,10 @@ class MobileRobotController(Node):
             k: (float(v[0]), float(v[1]), float(v[2]))
             for k, v in world_cfg.get('fixture_dims', {}).items()
         }
+        self._fixture_drop_dims: Dict[str, Tuple[float, float]] = {
+            k: (float(v[0]), float(v[1]))
+            for k, v in world_cfg.get('fixture_drop_dims', {}).items()
+        }
         self._occ_map = self._load_occupancy_map(
             str(world_cfg.get('map_package', 'warehouse_sim')),
             str(world_cfg.get('map_yaml_relpath', 'maps/warehouse_map.yaml')),
@@ -258,6 +262,8 @@ class MobileRobotController(Node):
         self._attached_objects: Dict[str, Optional[str]] = {
             inst: None for inst in self._profiles
         }
+        self._nav_goal_lock = threading.Lock()
+        self._active_nav_goals: Dict[str, Tuple[float, float]] = {}
         self._stop_event = threading.Event()
         self._robot_queues: Dict[str, queue.Queue] = {
             inst: queue.Queue() for inst in self._profiles
@@ -410,11 +416,142 @@ class MobileRobotController(Node):
         self._sim_sleep(0.25)
         return ok
 
+    # Fixtures whose footprint is larger than this are approached with the regular
+    # `standoff_distance` measured from their centre (not the small-object
+    # `manipulation_standoff` capped by arm reach), e.g. a 5 m conveyor belt.
+    _LARGE_FIXTURE_MIN_SIZE_M = 0.40
+    _DROP_SURFACE_EDGE_MARGIN_M = 0.06
+    _WIDE_FIXTURE_MIN_LEN_M = 1.50
+    _WIDE_ANCHOR_TIP_MARGIN_M = 0.30
+    _WIDE_ANCHOR_OFFSETS_M = (0.0, 0.9, -0.9, 1.5, -1.5, 2.0, -2.0)
+    _ROBOT_SEPARATION_MARGIN_M = 0.25
+
     def _is_large_fixture(self, entity_name: str) -> bool:
-        return any(
+        if any(
             entity_name.startswith(p)
             for p in ('Packing_Station', 'Picking_Shelves', 'Pallet_Standard')
+        ):
+            return True
+        dims = next(
+            (d for prefix, d in self._fixture_dims.items() if entity_name.startswith(prefix)),
+            None,
         )
+        return dims is not None and max(dims[0], dims[1]) > self._LARGE_FIXTURE_MIN_SIZE_M
+
+    def _fixture_drop_footprint(self, entity_name: str) -> Optional[Tuple[float, float]]:
+        """Return usable `(length_x, width_y)` top-surface bounds for placing onto a fixture."""
+        drop = next(
+            (
+                d for prefix, d in self._fixture_drop_dims.items()
+                if entity_name.startswith(prefix)
+            ),
+            None,
+        )
+        if drop is not None:
+            return drop
+        dims = next(
+            (d for prefix, d in self._fixture_dims.items() if entity_name.startswith(prefix)),
+            None,
+        )
+        if dims is None:
+            return None
+        inset = 2.0 * self._DROP_SURFACE_EDGE_MARGIN_M
+        return (max(0.0, dims[0] - inset), max(0.0, dims[1] - inset))
+
+    def _clamp_drop_to_fixture_surface(
+        self,
+        location_name: str,
+        cand_wx: float,
+        cand_wy: float,
+        fixture_pose: PoseEntry,
+    ) -> Tuple[float, float]:
+        """Clamp a world XY drop candidate inside the fixture's safe top-surface footprint."""
+        footprint = self._fixture_drop_footprint(location_name)
+        if footprint is None:
+            return cand_wx, cand_wy
+        fpos = fixture_pose[:3]
+        fquat = fixture_pose[3]
+        loc_x, loc_y, _ = transform_world_to_base(cand_wx, cand_wy, fpos[2], fpos, fquat)
+        hx = 0.5 * footprint[0]
+        hy = 0.5 * footprint[1]
+        clamped_x = max(-hx, min(hx, loc_x))
+        clamped_y = max(-hy, min(hy, loc_y))
+        wx, wy, _ = transform_base_to_world(clamped_x, clamped_y, 0.0, fpos, fquat)
+        return wx, wy
+
+    def _build_forbidden_zones(self, robot: str) -> List[Tuple[float, float, float]]:
+        """Return `(x, y, min_sep)` exclusion zones for other robots and active goals."""
+        prof = self._profiles[robot]
+        zones: List[Tuple[float, float, float]] = []
+        for other_id, other_prof in self._profiles.items():
+            if other_id == robot:
+                continue
+            min_sep = (
+                prof.robot_clearance_radius
+                + other_prof.robot_clearance_radius
+                + self._ROBOT_SEPARATION_MARGIN_M
+            )
+            reserved = self._active_nav_goals.get(other_id)
+            if reserved is not None:
+                zones.append((reserved[0], reserved[1], min_sep))
+            other_pose = self._get_robot_pose(other_id)
+            if other_pose is not None:
+                zones.append((other_pose[0], other_pose[1], min_sep))
+        return zones
+
+    def _fixture_nav_anchors(
+        self,
+        location_name: Optional[str],
+        fixture_pose: Optional[PoseEntry],
+        fallback_xy: Tuple[float, float],
+    ) -> List[Tuple[float, float]]:
+        """Generate standoff anchor XY points distributed along a wide fixture."""
+        if not location_name or fixture_pose is None:
+            return [fallback_xy]
+        drop = self._fixture_drop_footprint(location_name)
+        if drop is None or max(drop) < self._WIDE_FIXTURE_MIN_LEN_M:
+            return [(float(fixture_pose[0]), float(fixture_pose[1]))]
+
+        long_is_x = drop[0] >= drop[1]
+        half_long = max(0.0, 0.5 * max(drop) - self._WIDE_ANCHOR_TIP_MARGIN_M)
+        anchors: List[Tuple[float, float]] = []
+        if math.hypot(fallback_xy[0] - fixture_pose[0], fallback_xy[1] - fixture_pose[1]) > 0.05:
+            anchors.append(fallback_xy)
+
+        seen_offsets: List[float] = []
+        for raw_off in self._WIDE_ANCHOR_OFFSETS_M:
+            off = max(-half_long, min(half_long, raw_off))
+            if any(abs(off - prev) < 1e-4 for prev in seen_offsets):
+                continue
+            seen_offsets.append(off)
+            lx, ly = (off, 0.0) if long_is_x else (0.0, off)
+            wx, wy, _ = transform_base_to_world(
+                lx, ly, 0.0, fixture_pose[:3], fixture_pose[3]
+            )
+            anchors.append((wx, wy))
+        return anchors
+
+    def _resolve_place_anchor(
+        self,
+        location: str,
+        fixture_pose: PoseEntry,
+        robot_pose: Optional[PoseEntry],
+    ) -> Tuple[float, float]:
+        """Project wide-fixture place anchor onto the section facing `robot_pose`."""
+        drop = self._fixture_drop_footprint(location)
+        if robot_pose is None or drop is None or max(drop) < self._WIDE_FIXTURE_MIN_LEN_M:
+            return float(fixture_pose[0]), float(fixture_pose[1])
+        half_long = max(0.0, 0.5 * max(drop) - self._WIDE_ANCHOR_TIP_MARGIN_M)
+        loc_x, loc_y, _ = transform_world_to_base(
+            robot_pose[0], robot_pose[1], fixture_pose[2],
+            fixture_pose[:3], fixture_pose[3],
+        )
+        if drop[0] >= drop[1]:
+            ax, ay = max(-half_long, min(half_long, loc_x)), 0.0
+        else:
+            ax, ay = 0.0, max(-half_long, min(half_long, loc_y))
+        wx, wy, _ = transform_base_to_world(ax, ay, 0.0, fixture_pose[:3], fixture_pose[3])
+        return wx, wy
 
     @staticmethod
     def _ingest_tf(buf: tf2_ros.Buffer, msg: TFMessage, static: bool) -> None:
@@ -694,28 +831,91 @@ class MobileRobotController(Node):
         preferred_dist: float,
         max_standoff_dist: Optional[float] = None,
         preferred_approach_angles: Optional[Sequence[float]] = None,
+        location_name: Optional[str] = None,
+        fixture_pose: Optional[PoseEntry] = None,
+        reserve: bool = False,
     ) -> Tuple[float, float, float]:
         prof = self._profiles[robot]
         robot_pose = self._get_robot_pose(robot)
         rx = robot_pose[0] if robot_pose is not None else None
         ry = robot_pose[1] if robot_pose is not None else None
 
-        if self._occ_map is not None:
-            return self._occ_map.find_standoff_pose(
-                tx, ty, target_yaw, rx, ry, preferred_dist,
-                prof.robot_clearance_radius, max_standoff_dist=max_standoff_dist,
-                preferred_approach_angles=preferred_approach_angles,
-            )
+        with self._nav_goal_lock:
+            forbidden = self._build_forbidden_zones(robot)
+            anchors = self._fixture_nav_anchors(location_name, fixture_pose, (tx, ty))
 
-        if preferred_approach_angles:
-            approach = float(preferred_approach_angles[0])
-        elif rx is not None and ry is not None:
-            approach = math.atan2(ry - ty, rx - tx)
-        else:
-            approach = target_yaw + math.pi
-        gx = tx + preferred_dist * math.cos(approach)
-        gy = ty + preferred_dist * math.sin(approach)
-        return gx, gy, math.atan2(ty - gy, tx - gx)
+            if self._occ_map is not None:
+                best = self._occ_map.find_standoff_pose_checked(
+                    anchors[0][0], anchors[0][1], target_yaw, rx, ry, preferred_dist,
+                    prof.robot_clearance_radius, max_standoff_dist=max_standoff_dist,
+                    preferred_approach_angles=preferred_approach_angles,
+                    forbidden_zones=forbidden,
+                )
+                if best is None and len(anchors) > 1:
+                    valid: List[Tuple[float, Tuple[float, float, float]]] = []
+                    ref_x = rx if rx is not None else anchors[0][0]
+                    ref_y = ry if ry is not None else anchors[0][1]
+                    for ax, ay in anchors[1:]:
+                        cand = self._occ_map.find_standoff_pose_checked(
+                            ax, ay, target_yaw, rx, ry, preferred_dist,
+                            prof.robot_clearance_radius,
+                            max_standoff_dist=max_standoff_dist,
+                            preferred_approach_angles=preferred_approach_angles,
+                            forbidden_zones=forbidden,
+                        )
+                        if cand is not None:
+                            valid.append((math.hypot(cand[0] - ref_x, cand[1] - ref_y), cand))
+                    if valid:
+                        best = min(valid, key=lambda item: item[0])[1]
+
+                if best is None:
+                    best = self._occ_map.find_standoff_pose(
+                        anchors[0][0], anchors[0][1], target_yaw, rx, ry, preferred_dist,
+                        prof.robot_clearance_radius, max_standoff_dist=max_standoff_dist,
+                        preferred_approach_angles=preferred_approach_angles,
+                    )
+                gx, gy, gyaw = best
+            else:
+                chosen: Optional[Tuple[float, float, float]] = None
+                candidates_xy: List[Tuple[float, float, float]] = []
+                for idx, (ax, ay) in enumerate(anchors):
+                    if preferred_approach_angles:
+                        approach = float(preferred_approach_angles[0])
+                    elif rx is not None and ry is not None:
+                        approach = math.atan2(ry - ay, rx - ax)
+                    else:
+                        approach = target_yaw + math.pi
+                    cx = ax + preferred_dist * math.cos(approach)
+                    cy = ay + preferred_dist * math.sin(approach)
+                    if all(math.hypot(cx - zx, cy - zy) >= zr for zx, zy, zr in forbidden):
+                        cand = (cx, cy, math.atan2(ay - cy, ax - cx))
+                        candidates_xy.append(cand)
+                        if idx == 0:
+                            chosen = cand
+                            break
+                if chosen is None and candidates_xy:
+                    if rx is not None and ry is not None:
+                        chosen = min(
+                            candidates_xy, key=lambda c: math.hypot(c[0] - rx, c[1] - ry)
+                        )
+                    else:
+                        chosen = candidates_xy[0]
+                if chosen is not None:
+                    gx, gy, gyaw = chosen
+                else:
+                    if preferred_approach_angles:
+                        approach = float(preferred_approach_angles[0])
+                    elif rx is not None and ry is not None:
+                        approach = math.atan2(ry - ty, rx - tx)
+                    else:
+                        approach = target_yaw + math.pi
+                    gx = tx + preferred_dist * math.cos(approach)
+                    gy = ty + preferred_dist * math.sin(approach)
+                    gyaw = math.atan2(ty - gy, tx - gx)
+
+            if reserve:
+                self._active_nav_goals[robot] = (gx, gy)
+            return gx, gy, gyaw
 
     def _send_nav_goal(
         self,
@@ -805,28 +1005,35 @@ class MobileRobotController(Node):
             robot, tx, ty, target_yaw, pref_dist,
             max_standoff_dist=max_nav_dist,
             preferred_approach_angles=broadside_angles,
+            location_name=location,
+            fixture_pose=pose,
+            reserve=True,
         )
 
-        self.get_logger().info(
-            f"[navigate_to] {task_id} -> '{location}' at ({tx:.2f}, {ty:.2f}) "
-            f'goal=({gx:.2f}, {gy:.2f}, yaw={gyaw:.2f})'
-        )
-        self._publish_feedback(
-            plan_id, task_id, robot,
-            status='in_progress', stage='navigating', detail=f"Navigating to '{location}'.",
-        )
-
-        ok, err = self._send_nav_goal(robot, gx, gy, gyaw, task_id)
-        if not ok:
-            self._publish_feedback(
-                plan_id, task_id, robot, status='failed', stage='navigate_to', detail=err
+        try:
+            self.get_logger().info(
+                f"[navigate_to] {task_id} -> '{location}' at ({tx:.2f}, {ty:.2f}) "
+                f'goal=({gx:.2f}, {gy:.2f}, yaw={gyaw:.2f})'
             )
-            return
+            self._publish_feedback(
+                plan_id, task_id, robot,
+                status='in_progress', stage='navigating', detail=f"Navigating to '{location}'.",
+            )
 
-        self._publish_feedback(
-            plan_id, task_id, robot,
-            status='success', stage='complete', detail=f"Reached '{location}'.",
-        )
+            ok, err = self._send_nav_goal(robot, gx, gy, gyaw, task_id)
+            if not ok:
+                self._publish_feedback(
+                    plan_id, task_id, robot, status='failed', stage='navigate_to', detail=err
+                )
+                return
+
+            self._publish_feedback(
+                plan_id, task_id, robot,
+                status='success', stage='complete', detail=f"Reached '{location}'.",
+            )
+        finally:
+            with self._nav_goal_lock:
+                self._active_nav_goals.pop(robot, None)
 
     def _publish_cmd_vel(
         self, robot: str, vx: float = 0.0, vy: float = 0.0, wz: float = 0.0
@@ -876,6 +1083,8 @@ class MobileRobotController(Node):
         cargo_pose: Optional[PoseEntry] = None,
         reachability_fn: Optional[Callable[[], Optional[bool]]] = None,
         nav_standoff: Optional[float] = None,
+        location_name: Optional[str] = None,
+        fixture_pose: Optional[PoseEntry] = None,
     ) -> Tuple[bool, str]:
         """Reposition `robot` until MoveIt IK (or fallback reach window) succeeds."""
         prof = self._profiles[robot]
@@ -936,12 +1145,19 @@ class MobileRobotController(Node):
                 robot, tx, ty, target_yaw, nav_dist,
                 max_standoff_dist=nav_max_dist,
                 preferred_approach_angles=preferred_approach_angles,
+                location_name=location_name,
+                fixture_pose=fixture_pose,
+                reserve=True,
             )
-            self.get_logger().info(
-                f'[{task_id}] Repositioning from base=({bx:.2f}, {by:.2f}) '
-                f'via Nav2 to ({gx:.2f}, {gy:.2f}, yaw={gyaw:.2f})'
-            )
-            ok, err = self._send_nav_goal(robot, gx, gy, gyaw, f'{task_id}_align')
+            try:
+                self.get_logger().info(
+                    f'[{task_id}] Repositioning from base=({bx:.2f}, {by:.2f}) '
+                    f'via Nav2 to ({gx:.2f}, {gy:.2f}, yaw={gyaw:.2f})'
+                )
+                ok, err = self._send_nav_goal(robot, gx, gy, gyaw, f'{task_id}_align')
+            finally:
+                with self._nav_goal_lock:
+                    self._active_nav_goals.pop(robot, None)
             if not ok:
                 return False, f'Pre-manipulation alignment failed: {err}'
             self._sim_sleep(0.5)
@@ -1012,7 +1228,10 @@ class MobileRobotController(Node):
                     min(1.35, max(abs(ex) / 0.18, abs(yaw_err) / 0.28)),
                 )
                 vx = 0.0
-                if ex > dist_tol or (ex > 0.035 and abs(yaw_err) > yaw_tol):
+                if (
+                    ex > dist_tol
+                    or (ex > 0.035 and (abs(yaw_err) > yaw_tol or ik_res is False))
+                ):
                     vx = min(0.22, max(0.12, ex / dur))
                 elif ex < -dist_tol:
                     vx = -min(0.12, max(0.08, -ex / dur))
@@ -1255,6 +1474,9 @@ class MobileRobotController(Node):
         surface_z: float,
         large_fixture: bool,
         is_cargo_target: bool,
+        location_name: Optional[str] = None,
+        fixture_pose: Optional[PoseEntry] = None,
+        robot_pose: Optional[PoseEntry] = None,
     ) -> Tuple[PoseStamped, PoseStamped, PoseStamped, Tuple[float, float, float], float]:
         """Construct `(pre_place, place, retreat, (bx, by, bz), clear_z)` in base frame."""
         if large_fixture:
@@ -1266,6 +1488,17 @@ class MobileRobotController(Node):
                 bx, by = bx_raw, by_raw
             else:
                 bx, by = max(0.55, bx_raw - 0.03), by_raw
+
+            if location_name and fixture_pose is not None and robot_pose is not None:
+                cand_wx, cand_wy, _ = transform_base_to_world(
+                    bx, by, 0.0, robot_pose[:3], robot_pose[3]
+                )
+                drop_wx, drop_wy = self._clamp_drop_to_fixture_surface(
+                    location_name, cand_wx, cand_wy, fixture_pose
+                )
+                bx, by, _ = transform_world_to_base(
+                    drop_wx, drop_wy, surface_z, robot_pose[:3], robot_pose[3]
+                )
         elif not prof.supports_navigation:
             raw_yaw = math.atan2(by_raw, bx_raw)
             target_bx = bx_raw - 0.015 * math.cos(raw_yaw)
@@ -1818,14 +2051,27 @@ class MobileRobotController(Node):
         object_name = args.get('object') or held_object or 'object'
 
         lx, ly, surface_z, is_cargo_target = self._resolve_place_target(location, pose)
+        large_fixture = self._is_large_fixture(location)
+        if large_fixture and not is_cargo_target:
+            lx, ly = self._resolve_place_anchor(
+                location, pose, self._get_robot_pose(robot)
+            )
         self._publish_feedback(
             plan_id, task_id, robot, status='in_progress', stage='place_in_progress',
             detail=f"Placing '{object_name}' at '{location}'.",
         )
 
-        large_fixture = self._is_large_fixture(location)
+        drop_footprint = self._fixture_drop_footprint(location) if large_fixture else None
+        narrow_large_fixture = drop_footprint is not None and min(drop_footprint) < 0.50
         max_dist = 1.02 if large_fixture else prof.max_reach_m
-        if large_fixture:
+        place_reach_cap = (
+            max(prof.min_reach_m, prof.max_reach_m - 0.06)
+            if narrow_large_fixture
+            else prof.max_reach_m
+        )
+        if narrow_large_fixture:
+            pref_dist = min(prof.standoff_distance, max(prof.min_reach_m, prof.max_reach_m - 0.08))
+        elif large_fixture:
             pref_dist = prof.standoff_distance
         elif is_cargo_target:
             pref_dist = 0.80
@@ -1845,15 +2091,20 @@ class MobileRobotController(Node):
                 return None
             cur_loc = self._resolve_target_pose(location) or pose
             clx, cly, csurf_z, cis_cargo = self._resolve_place_target(location, cur_loc)
+            if large_fixture and not cis_cargo:
+                clx, cly = self._resolve_place_anchor(location, cur_loc, cur_rob)
             crx, cry, crz, crquat = cur_rob
             cbx_raw, cby_raw, _ = transform_world_to_base(
                 clx, cly, csurf_z, (crx, cry, crz), crquat
             )
             if not large_fixture and math.hypot(cbx_raw, cby_raw) > prof.max_reach_m:
                 return False
-            pre_p, p_pose, _, _, _ = self._build_place_poses(
-                prof, cbx_raw, cby_raw, crz, csurf_z, large_fixture, cis_cargo
+            pre_p, p_pose, _, (pbx, pby, _), _ = self._build_place_poses(
+                prof, cbx_raw, cby_raw, crz, csurf_z, large_fixture, cis_cargo,
+                location_name=location, fixture_pose=cur_loc, robot_pose=cur_rob,
             )
+            if math.hypot(pbx, pby) > place_reach_cap:
+                return False
             return self._check_poses_ik(robot, (pre_p, p_pose))
 
         fixture_scene_ids = self._add_nearby_fixture_obstacle(
@@ -1872,6 +2123,8 @@ class MobileRobotController(Node):
                 cargo_pose=cargo_pose,
                 reachability_fn=_check_place_ik,
                 nav_standoff=0.95 if cargo_pose is not None else None,
+                location_name=location if large_fixture and not is_cargo_target else None,
+                fixture_pose=pose if large_fixture and not is_cargo_target else None,
             )
             if not ok:
                 self._publish_feedback(
@@ -1889,17 +2142,22 @@ class MobileRobotController(Node):
 
             pose_now = self._resolve_target_pose(location)
             if pose_now is not None:
+                pose = pose_now
                 lx, ly, surface_z, _ = self._resolve_place_target(location, pose_now)
+                if large_fixture and not is_cargo_target:
+                    lx, ly = self._resolve_place_anchor(location, pose_now, robot_pose)
 
             rx, ry, rz, rquat = robot_pose
             bx_raw, by_raw, _ = transform_world_to_base(lx, ly, surface_z, (rx, ry, rz), rquat)
             pre_place_pose, place_pose, retreat_pose, (bx, by, bz), clear_z = (
                 self._build_place_poses(
-                    prof, bx_raw, by_raw, rz, surface_z, large_fixture, is_cargo_target
+                    prof, bx_raw, by_raw, rz, surface_z, large_fixture, is_cargo_target,
+                    location_name=location, fixture_pose=pose, robot_pose=robot_pose,
                 )
             )
+            drop_wx, drop_wy, _ = transform_base_to_world(bx, by, bz, (rx, ry, rz), rquat)
             self.get_logger().info(
-                f'[{task_id}] Place target ({location}): world=({lx:.3f}, {ly:.3f}, '
+                f'[{task_id}] Place target ({location}): world=({drop_wx:.3f}, {drop_wy:.3f}, '
                 f'surf_z={surface_z:.3f}, clear_z={clear_z:.3f}) -> '
                 f'base=({bx:.3f}, {by:.3f}, {bz:.3f})'
             )
@@ -1958,11 +2216,11 @@ class MobileRobotController(Node):
                 obj_pose = self._pose_registry.get(object_name)
             if obj_pose is not None:
                 ox, oy, oz, _ = obj_pose
-                horiz_err = math.hypot(ox - lx, oy - ly)
+                horiz_err = math.hypot(ox - drop_wx, oy - drop_wy)
                 self.get_logger().info(
                     f'[{task_id}] Post-place verify ({object_name}): '
                     f'obj=({ox:.3f}, {oy:.3f}, {oz:.3f}) '
-                    f'vs target=({lx:.3f}, {ly:.3f}, surf_z={surface_z:.3f}) '
+                    f'vs target=({drop_wx:.3f}, {drop_wy:.3f}, surf_z={surface_z:.3f}) '
                     f'horiz_err={horiz_err:.3f}'
                 )
                 if horiz_err > 1.25 or oz < surface_z - 0.05:

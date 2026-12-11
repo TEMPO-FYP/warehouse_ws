@@ -1,106 +1,54 @@
 {
+  "_comment": "Zones of the current warehouse.sdf (Distribution_Warehouse building: x -30.5..7.2, y -8.0..30.5). Zones are matched in order; bounds may carry z_min/z_max. Objects outside every zone fall back to the zone with the nearest centroid.",
   "zones": {
-    "picking_zone": {
-      "name": "Picking Zone",
-      "description": "Main storage area organized into 7 picking aisles (aisle_1 to aisle_7) stocked with small inventory boxes on multi-tier shelves, plus utility handtrucks, a hand cart, and ladders",
+    "mezzanine": {
+      "name": "Mezzanine (Upper Floor)",
+      "description": "Elevated upper floor at z = 5.05 m above the ground-floor offices on the west side of the building, reached only by the staircase at x = -16.5, y = 5..11. Holds 2 pick-and-place pedestals, each with one graspable box. Ground robots cannot navigate here (not part of the 2D navigation map).",
+      "floor_level": "mezzanine",
       "bounds": {
-        "x_min": -11.0,
-        "x_max": 19.0,
-        "y_min": -2.0,
-        "y_max": 7.5
+        "x_min": -30.5,
+        "x_max": -15.5,
+        "y_min": 4.7,
+        "y_max": 31.2,
+        "z_min": 4.0
       },
-      "centroid": [5.0, 3.0],
-      "aisles": {
-        "aisle_1": {
-          "name": "Aisle 1 (West)",
-          "description": "Picking aisle 1 containing 14 multi-tier storage shelves stocked with small inventory boxes",
-          "tags": ["general_inventory", "west_aisle"],
-          "bounds": { "x_min": -8.0, "x_max": -4.0, "y_min": -1.0, "y_max": 7.0 },
-          "centroid": [-5.76, 2.95]
-        },
-        "aisle_2": {
-          "name": "Aisle 2",
-          "description": "Picking aisle 2 containing 14 multi-tier storage shelves stocked with small inventory boxes",
-          "tags": ["general_inventory"],
-          "bounds": { "x_min": -4.0, "x_max": -0.5, "y_min": -1.0, "y_max": 7.0 },
-          "centroid": [-2.26, 2.95]
-        },
-        "aisle_3": {
-          "name": "Aisle 3",
-          "description": "Picking aisle 3 containing 14 multi-tier storage shelves stocked with small inventory boxes",
-          "tags": ["general_inventory"],
-          "bounds": { "x_min": -0.5, "x_max": 3.0, "y_min": -1.0, "y_max": 7.0 },
-          "centroid": [1.24, 2.95]
-        },
-        "aisle_4": {
-          "name": "Aisle 4 (Center)",
-          "description": "Picking aisle 4 containing 14 multi-tier storage shelves stocked with small inventory boxes",
-          "tags": ["general_inventory", "center_aisle"],
-          "bounds": { "x_min": 3.0, "x_max": 6.5, "y_min": -1.0, "y_max": 7.0 },
-          "centroid": [4.74, 2.95]
-        },
-        "aisle_5": {
-          "name": "Aisle 5",
-          "description": "Picking aisle 5 containing 14 multi-tier storage shelves stocked with small inventory boxes",
-          "tags": ["general_inventory"],
-          "bounds": { "x_min": 6.5, "x_max": 10.0, "y_min": -1.0, "y_max": 7.0 },
-          "centroid": [8.24, 2.95]
-        },
-        "aisle_6": {
-          "name": "Aisle 6",
-          "description": "Picking aisle 6 containing 14 multi-tier storage shelves stocked with small inventory boxes",
-          "tags": ["general_inventory"],
-          "bounds": { "x_min": 10.0, "x_max": 13.5, "y_min": -1.0, "y_max": 7.0 },
-          "centroid": [11.74, 2.95]
-        },
-        "aisle_7": {
-          "name": "Aisle 7 (East)",
-          "description": "Picking aisle 7 containing 14 multi-tier storage shelves stocked with small inventory boxes",
-          "tags": ["general_inventory", "east_aisle"],
-          "bounds": { "x_min": 13.5, "x_max": 17.5, "y_min": -1.0, "y_max": 7.0 },
-          "centroid": [15.24, 2.95]
-        }
-      }
+      "centroid": [-23.0, 18.0]
     },
-    "packing_zone": {
-      "name": "Packing Zone",
-      "description": "Order fulfilment area with 10 packing station workbenches, a handtruck, and a utility hand cart where items are packed for shipment",
+    "conveyor_station": {
+      "name": "Conveyor & Arm Station",
+      "description": "Sorting station in the middle of the ground floor: a 5 m conveyor belt running west-east (x = -7..-2, y = 11.0, belt surface 0.5 m high) carrying a transport tray at its west end, next to a 1 m robot mounting base (top 0.6 m high) for the stationary arm.",
+      "floor_level": "ground",
       "bounds": {
-        "x_min": -5.0,
-        "x_max": 22.5,
-        "y_min": 12.0,
-        "y_max": 14.8
+        "x_min": -8.0,
+        "x_max": -1.0,
+        "y_min": 9.5,
+        "y_max": 13.5
       },
-      "centroid": [8.0, 13.1]
+      "centroid": [-4.5, 11.4]
     },
-    "staging_area": {
-      "name": "Staging Area",
-      "description": "Bulk goods staging area with standard wooden pallets (including a 3-pallet stack) and a manual hydraulic pallet jack",
+    "south_floor": {
+      "name": "South Floor",
+      "description": "Open southern half of the ground floor between the south wall (y = -8) and the offices, with 5 pick-and-place pedestals, each holding one graspable box. A structural pillar stands at (-7.6, -5.7).",
+      "floor_level": "ground",
       "bounds": {
-        "x_min": -1.0,
-        "x_max": 21.0,
-        "y_min": 15.0,
-        "y_max": 20.0
+        "x_min": -30.5,
+        "x_max": 7.2,
+        "y_min": -8.0,
+        "y_max": 8.0
       },
-      "centroid": [10.0, 17.5]
+      "centroid": [-11.6, 0.0]
     },
-    "hazmat_zone": {
-      "name": "Hazmat & Tool Zone",
-      "description": "Chemical and tool storage area with 55-gallon steel drums on the floor and cordless power drills mounted on a wall bracket",
+    "north_floor": {
+      "name": "North Floor",
+      "description": "Northern ground floor between the mezzanine staircase and the east wall, with 3 pick-and-place pedestals, each holding one graspable box. The loading-dock door and ramp in the north wall (x = 0.5) lead to a parked shipping container outside.",
+      "floor_level": "ground",
       "bounds": {
-        "x_min": 28.0,
-        "x_max": 31.5,
-        "y_min": -4.5,
-        "y_max": 0.5
+        "x_min": -15.5,
+        "x_max": 7.2,
+        "y_min": 13.5,
+        "y_max": 30.5
       },
-      "centroid": [30.0, -2.5]
-    },
-    "maintenance_zone": {
-      "name": "Maintenance & Waste Zone",
-      "description": "Perimeter maintenance equipment and waste disposal zone with a large industrial waste dumpster, portable ladders, and handtrucks",
-      "bounds": null,
-      "centroid": [11.0, 28.0],
-      "is_catchall": true
+      "centroid": [-4.0, 22.0]
     }
   }
 }

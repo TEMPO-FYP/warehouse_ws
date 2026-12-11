@@ -43,3 +43,4 @@ log/
 # Recorded simulation videos
 src/recordings/
 *.mp4
+scratch/

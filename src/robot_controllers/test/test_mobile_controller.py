@@ -26,7 +26,12 @@ from geometry_msgs.msg import PoseStamped
 from moveit_msgs.msg import CollisionObject
 import pytest
 import rclpy
-from robot_controllers.geometry_utils import yaw_to_quaternion
+from robot_controllers.geometry_utils import (
+    transform_base_to_world,
+    transform_world_to_base,
+    yaw_quat_tuple,
+    yaw_to_quaternion,
+)
 from robot_controllers.mobile_robot_controller import _load_config, MobileRobotController
 from robot_controllers.moveit_client import (
     MoveItRobotClient,
@@ -1101,6 +1106,342 @@ def test_husky_ur5e_profile_namespaced_tf_and_pick_place():
             'graspable_box', link_name='arm_0_gripper_grasp_tcp'
         )
         assert node._gz_detach_pubs['husky_ur5e_1'].publish.called
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+def test_place_on_conveyor_belt_clamps_to_belt_surface_not_floor():
+    """Verify short-parked conveyor_belt drop poses clamp onto belt_surface rather than floor."""
+    rclpy.init()
+    node = _init_node_with_poses()
+    try:
+        prof = node._profiles['husky_ur5e_1']
+        conveyor_pose = (-4.50, 11.00, 0.0, (0.0, 0.0, 0.0, 1.0))
+        robot_pose = (-4.35, 9.95, 0.15, yaw_quat_tuple(1.81))
+        bx_raw, by_raw, _ = transform_world_to_base(
+            conveyor_pose[0], conveyor_pose[1], 0.505, robot_pose[:3], robot_pose[3]
+        )
+        _, place_pose, _, (bx, by, bz), _ = node._build_place_poses(
+            prof, bx_raw, by_raw, rz=robot_pose[2], surface_z=0.505,
+            large_fixture=True, is_cargo_target=False,
+            location_name='conveyor_belt', fixture_pose=conveyor_pose, robot_pose=robot_pose,
+        )
+        drop_wx, drop_wy, _ = transform_base_to_world(
+            bx, by, bz, robot_pose[:3], robot_pose[3]
+        )
+        assert -6.90 <= drop_wx <= -2.10
+        assert 10.87 - 1e-4 <= drop_wy <= 11.13 + 1e-4
+        assert place_pose.pose.position.x > 0.75
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+def test_check_place_ik_rejects_short_parked_conveyor_pose_and_triggers_alignment():
+    """Verify short-parked conveyor placement triggers forward pulses instead of skipping."""
+    rclpy.init()
+    node = _init_node_with_poses()
+    try:
+        psm = MagicMock()
+        psm.add_box.return_value = True
+        psm.add_collision_objects.return_value = True
+        psm.detach_object.return_value = True
+        psm.remove_object.return_value = True
+        psm.remove_objects.return_value = True
+        node._scene_managers['husky_ur5e_1'] = psm
+        node._gz_detach_pubs['husky_ur5e_1'] = MagicMock()
+        node._gz_detach_pubs['husky_ur5e_1'].publish.return_value = True
+
+        node._pose_registry['conveyor_belt'] = (-4.50, 11.00, 0.0, (0.0, 0.0, 0.0, 1.0))
+        node._pose_registry['a200_0000'] = (-4.35, 9.90, 0.15, yaw_quat_tuple(math.pi / 2.0))
+        node._pose_registry['test_block_4'] = (-4.35, 10.88, 0.535, (0.0, 0.0, 0.0, 1.0))
+        node._attached_objects['husky_ur5e_1'] = 'test_block_4'
+
+        ik_calls = []
+
+        def fake_check_ik(robot, poses):
+            ik_calls.append(poses[1].pose.position.x)
+            return True
+
+        pulses = []
+
+        def fake_pulse(robot, vx, wz, dur, vy=0.0):
+            pulses.append((vx, vy, wz, dur))
+            rx, ry, rz, rq = node._pose_registry['a200_0000']
+            node._pose_registry['a200_0000'] = (rx, ry + max(vx, 0.15) * dur, rz, rq)
+
+        recorded_poses = {}
+
+        def fake_move_pose(robot, ps, label, **kwargs):
+            recorded_poses[label] = ps
+            return True
+
+        node._check_poses_ik = fake_check_ik
+        node._drive_pulse = fake_pulse
+        node._send_nav_goal = MagicMock(return_value=(True, ''))
+        node._sim_sleep = lambda _s: None
+        node._move_arm_to_pose = fake_move_pose
+        node._open_gripper = MagicMock(return_value=True)
+        node._move_arm_state = MagicMock(return_value=True)
+        feedbacks = []
+        node._publish_feedback = lambda *a, **kw: feedbacks.append((a, kw))
+
+        node._execute_place(
+            'p_conv', 'T4', 'husky_ur5e_1',
+            {'object': 'test_block_4', 'location': 'conveyor_belt'},
+        )
+
+        # Initial pose at y=9.90 is beyond max_reach_m to belt (y=10.87), so pulses must run.
+        assert len(pulses) >= 1
+        assert len(ik_calls) >= 1
+        assert feedbacks[-1][1]['status'] == 'success'
+
+        rob = node._pose_registry['a200_0000']
+        pt = recorded_poses['T4_place_descend'].pose.position
+        wx, wy, _ = transform_base_to_world(pt.x, pt.y, pt.z, rob[:3], rob[3])
+        assert 10.87 - 1e-4 <= wy <= 11.13 + 1e-4
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+def test_place_at_conveyor_end_verifies_against_surface_drop_point():
+    """Verify post-place verification uses resolved surface drop spot on 5 m conveyor."""
+    rclpy.init()
+    node = _init_node_with_poses()
+    try:
+        psm = MagicMock()
+        psm.add_box.return_value = True
+        psm.add_collision_objects.return_value = True
+        psm.detach_object.return_value = True
+        psm.remove_object.return_value = True
+        psm.remove_objects.return_value = True
+        node._scene_managers['husky_ur5e_1'] = psm
+        node._gz_detach_pubs['husky_ur5e_1'] = MagicMock()
+        node._gz_detach_pubs['husky_ur5e_1'].publish.return_value = True
+
+        node._pose_registry['conveyor_belt'] = (-4.50, 11.00, 0.0, (0.0, 0.0, 0.0, 1.0))
+        node._pose_registry['a200_0000'] = (-6.20, 10.15, 0.15, yaw_quat_tuple(math.pi / 2.0))
+        node._pose_registry['test_block_4'] = (-6.00, 10.87, 0.535, (0.0, 0.0, 0.0, 1.0))
+        node._attached_objects['husky_ur5e_1'] = 'test_block_4'
+
+        node._ensure_aligned = MagicMock(return_value=(True, ''))
+        node._sim_sleep = lambda _s: None
+        node._move_arm_to_pose = MagicMock(return_value=True)
+        node._open_gripper = MagicMock(return_value=True)
+        node._move_arm_state = MagicMock(return_value=True)
+        feedbacks = []
+        node._publish_feedback = lambda *a, **kw: feedbacks.append((a, kw))
+
+        node._execute_place(
+            'p_conv_end', 'T4', 'husky_ur5e_1',
+            {'object': 'test_block_4', 'location': 'conveyor_belt'},
+        )
+        assert feedbacks[-1][1]['status'] == 'success'
+        assert feedbacks[-1][1]['stage'] == 'complete'
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+def test_parallel_navigate_to_conveyor_belt_deconflicts_husky_and_b1z1():
+    """Verify two robots navigating to conveyor_belt receive separated goals."""
+    rclpy.init()
+    node = _init_node_with_poses()
+    try:
+        belt_pose = (-4.50, 11.00, 0.0, (0.0, 0.0, 0.0, 1.0))
+        node._pose_registry['conveyor_belt'] = belt_pose
+        node._pose_registry['a200_0000'] = (
+            -1.81, 0.04, 0.15, yaw_quat_tuple(math.pi / 2.0)
+        )
+        node._pose_registry['b1z1'] = (
+            0.37, 19.22, 0.56, yaw_quat_tuple(-math.pi / 2.0)
+        )
+
+        husky_prof = node._profiles['husky_ur5e_1']
+        b1z1_prof = node._profiles['b1z1_1']
+        g1 = node._compute_nav_goal(
+            'husky_ur5e_1',
+            belt_pose[0],
+            belt_pose[1],
+            0.0,
+            husky_prof.standoff_distance,
+            location_name='conveyor_belt',
+            fixture_pose=belt_pose,
+            reserve=True,
+        )
+        g2 = node._compute_nav_goal(
+            'b1z1_1',
+            belt_pose[0],
+            belt_pose[1],
+            0.0,
+            b1z1_prof.standoff_distance,
+            location_name='conveyor_belt',
+            fixture_pose=belt_pose,
+            reserve=True,
+        )
+
+        min_sep = (
+            husky_prof.robot_clearance_radius
+            + b1z1_prof.robot_clearance_radius
+            + node._ROBOT_SEPARATION_MARGIN_M
+        )
+        assert math.hypot(g1[0] - g2[0], g1[1] - g2[1]) >= min_sep - 1e-6
+        if node._occ_map is not None:
+            assert node._occ_map.is_world_free(
+                g1[0], g1[1], husky_prof.robot_clearance_radius
+            )
+            assert node._occ_map.is_world_free(
+                g2[0], g2[1], b1z1_prof.robot_clearance_radius
+            )
+
+        # Also verify _execute_navigate_to reserves and clears goal on exit.
+        node._send_nav_goal = MagicMock(return_value=(True, ''))
+        node._publish_feedback = MagicMock()
+        node._execute_navigate_to(
+            'p_nav', 'T7', 'b1z1_1', {'location': 'conveyor_belt'}
+        )
+        assert node._send_nav_goal.called
+        assert 'b1z1_1' not in node._active_nav_goals
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+def test_place_on_wide_conveyor_uses_robot_aligned_anchor_not_center():
+    """Verify placing along 5 m conveyor stays in front of parked robot."""
+    rclpy.init()
+    node = _init_node_with_poses()
+    try:
+        psm = MagicMock()
+        psm.add_box.return_value = True
+        psm.add_collision_objects.return_value = True
+        psm.detach_object.return_value = True
+        psm.remove_object.return_value = True
+        psm.remove_objects.return_value = True
+        node._scene_managers['b1z1_1'] = psm
+        node._gz_detach_pubs['b1z1_1'] = MagicMock()
+        node._gz_detach_pubs['b1z1_1'].publish.return_value = True
+
+        node._pose_registry['conveyor_belt'] = (-4.50, 11.00, 0.0, (0.0, 0.0, 0.0, 1.0))
+        node._pose_registry['b1z1'] = (
+            -2.90, 10.23, 0.56, yaw_quat_tuple(math.pi / 2.0)
+        )
+        node._pose_registry['test_block_8'] = (
+            -2.90, 10.50, 0.72, (0.0, 0.0, 0.0, 1.0)
+        )
+        node._attached_objects['b1z1_1'] = 'test_block_8'
+
+        send_nav = MagicMock(return_value=(True, ''))
+        node._send_nav_goal = send_nav
+        node._check_poses_ik = MagicMock(return_value=True)
+        node._sim_sleep = lambda _s: None
+        node._open_gripper = MagicMock(return_value=True)
+        node._move_arm_state = MagicMock(return_value=True)
+
+        recorded_drop = {}
+
+        def _fake_move_arm(
+            robot, pose_stamped, tag,
+            vel_scale=0.3, pause_sim=0.0, cartesian=False,
+        ):
+            if tag == 'T8_place_descend':
+                rob = node._pose_registry['b1z1']
+                pt = pose_stamped.pose.position
+                wx, wy, _ = transform_base_to_world(pt.x, pt.y, pt.z, rob[:3], rob[3])
+                recorded_drop['xy'] = (wx, wy)
+                node._pose_registry['test_block_8'] = (
+                    wx, wy, 0.535, (0.0, 0.0, 0.0, 1.0)
+                )
+            return True
+
+        node._move_arm_to_pose = _fake_move_arm
+        feedbacks = []
+        node._publish_feedback = lambda *a, **kw: feedbacks.append((a, kw))
+
+        node._execute_place(
+            'p_wide', 'T8', 'b1z1_1',
+            {'object': 'test_block_8', 'location': 'conveyor_belt'},
+        )
+
+        assert not send_nav.called
+        assert feedbacks[-1][1]['status'] == 'success'
+        wx, wy = recorded_drop['xy']
+        assert abs(wx - (-2.90)) <= 0.15
+        assert 10.87 - 1e-4 <= wy <= 11.13 + 1e-4
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+def test_husky_borderline_short_conveyor_park_pulses_into_centered_belt_band():
+    """Verify borderline short Husky park pulses forward and drops in [10.93, 11.07]."""
+    rclpy.init()
+    node = _init_node_with_poses()
+    try:
+        psm = MagicMock()
+        psm.add_box.return_value = True
+        psm.add_collision_objects.return_value = True
+        psm.detach_object.return_value = True
+        psm.remove_object.return_value = True
+        psm.remove_objects.return_value = True
+        node._scene_managers['husky_ur5e_1'] = psm
+        node._gz_detach_pubs['husky_ur5e_1'] = MagicMock()
+        node._gz_detach_pubs['husky_ur5e_1'].publish.return_value = True
+
+        node._pose_registry['conveyor_belt'] = (-4.50, 11.00, 0.0, (0.0, 0.0, 0.0, 1.0))
+        # Parked at y=10.04: ex=0.11 < dist_tol(0.12), while drop at 10.93 needs 0.89m > 0.87m.
+        node._pose_registry['a200_0000'] = (-4.31, 10.04, 0.15, yaw_quat_tuple(math.pi / 2.0))
+        node._pose_registry['test_block_4'] = (-4.31, 10.95, 0.535, (0.0, 0.0, 0.0, 1.0))
+        node._attached_objects['husky_ur5e_1'] = 'test_block_4'
+
+        pulses = []
+
+        def fake_pulse(robot, vx, wz, dur, vy=0.0):
+            pulses.append((vx, vy, wz, dur))
+            rx, ry, rz, rq = node._pose_registry['a200_0000']
+            node._pose_registry['a200_0000'] = (rx, ry + vx * dur, rz, rq)
+
+        recorded_drop = {}
+
+        def fake_move_pose(robot, ps, label, **kwargs):
+            if label == 'T4_place_descend':
+                rob = node._pose_registry['a200_0000']
+                pt = ps.pose.position
+                wx, wy, _ = transform_base_to_world(pt.x, pt.y, pt.z, rob[:3], rob[3])
+                recorded_drop['xy'] = (wx, wy)
+                node._pose_registry['test_block_4'] = (
+                    wx, wy, 0.535, (0.0, 0.0, 0.0, 1.0)
+                )
+            return True
+
+        node._check_poses_ik = MagicMock(return_value=True)
+        node._drive_pulse = fake_pulse
+        node._send_nav_goal = MagicMock(return_value=(True, ''))
+        node._sim_sleep = lambda _s: None
+        node._move_arm_to_pose = fake_move_pose
+        node._open_gripper = MagicMock(return_value=True)
+        node._move_arm_state = MagicMock(return_value=True)
+        feedbacks = []
+        node._publish_feedback = lambda *a, **kw: feedbacks.append((a, kw))
+
+        node._execute_place(
+            'p_husky_band', 'T4', 'husky_ur5e_1',
+            {'object': 'test_block_4', 'location': 'conveyor_belt'},
+        )
+
+        assert len(pulses) >= 1
+        assert pulses[0][0] > 0.0
+        assert feedbacks[-1][1]['status'] == 'success'
+        _, wy = recorded_drop['xy']
+        assert 10.93 - 1e-4 <= wy <= 11.07 + 1e-4
     finally:
         node.destroy_node()
         if rclpy.ok():

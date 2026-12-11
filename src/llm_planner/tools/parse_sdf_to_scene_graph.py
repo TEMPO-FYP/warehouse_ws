@@ -5,7 +5,11 @@ parse_sdf_to_scene_graph.py
 Offline CLI tool for TEMPO.
 Parses a Gazebo world SDF (e.g., warehouse.sdf) and maps models into
 a multi-layer hierarchical 3D Scene Graph (Warehouse -> Zone -> Aisle/Fixture -> Object)
-using zone/aisle bounding boxes, SDF joint plugins, and a model metadata registry.
+using zone/aisle bounding boxes (optionally bounded in z), SDF joint plugins, support
+surfaces declared in the model metadata registry, and SDF frame (relative_to) poses.
+
+Every top-level world <include> and <model> is mapped; a model type missing from
+model_weights.json is an error, so the scene graph can never silently drift from the world.
 
 Outputs: warehouse_scene_graph.json
 """
@@ -35,27 +39,43 @@ def parse_pose(pose_str: Optional[str]) -> Dict[str, float]:
     }
 
 
-def in_bounds(x: float, y: float, bounds: Optional[Dict[str, float]]) -> bool:
-    """Return True if (x, y) lies within the given bounding box."""
+def in_bounds(
+    x: float, y: float, bounds: Optional[Dict[str, float]], z: Optional[float] = None
+) -> bool:
+    """Return True if (x, y[, z]) lies within the given bounding box (z limits optional)."""
     if not bounds:
         return False
-    return (
-        bounds["x_min"] <= x <= bounds["x_max"]
-        and bounds["y_min"] <= y <= bounds["y_max"]
-    )
+    if not (bounds["x_min"] <= x <= bounds["x_max"] and bounds["y_min"] <= y <= bounds["y_max"]):
+        return False
+    if "z_min" in bounds and (z is None or z < bounds["z_min"]):
+        return False
+    if "z_max" in bounds and (z is None or z > bounds["z_max"]):
+        return False
+    return True
 
 
-def find_zone_for_model(x: float, y: float, zones_cfg: Dict[str, Any]) -> str:
-    """Find the zone matching the given (x, y) coordinates based on bounding boxes."""
+def find_zone_for_model(
+    x: float, y: float, zones_cfg: Dict[str, Any], z: Optional[float] = None
+) -> str:
+    """
+    Find the zone for a pose: first zone (in config order) whose bounds contain it,
+    else the catch-all zone, else the zone with the nearest centroid.
+    """
     catchall_zone = None
     for zone_id, zone_data in zones_cfg.items():
         if zone_data.get("is_catchall"):
             catchall_zone = zone_id
             continue
-        if in_bounds(x, y, zone_data.get("bounds")):
+        if in_bounds(x, y, zone_data.get("bounds"), z):
             return zone_id
+    if catchall_zone:
+        return catchall_zone
 
-    return catchall_zone or "maintenance_zone"
+    def _dist(zone_id: str) -> float:
+        c = zones_cfg[zone_id].get("centroid") or [0.0, 0.0]
+        return math.hypot(x - c[0], y - c[1])
+
+    return min(zones_cfg, key=_dist)
 
 
 def find_aisle_for_fixture(
@@ -148,6 +168,154 @@ def detect_vertical_stacks(
     return edges
 
 
+ZERO_POSE: Dict[str, float] = parse_pose(None)
+
+
+def compose_poses(parent: Dict[str, float], child: Dict[str, float]) -> Dict[str, float]:
+    """
+    Return parent * child (child expressed in parent frame).
+
+    Only yaw is composed for rotation; roll/pitch of the parent are assumed zero, which
+    holds for every placed model in the warehouse world (all upright).
+    """
+    c, s = math.cos(parent["yaw"]), math.sin(parent["yaw"])
+    yaw = math.atan2(
+        math.sin(parent["yaw"] + child["yaw"]), math.cos(parent["yaw"] + child["yaw"])
+    )
+    return {
+        "x": round(parent["x"] + c * child["x"] - s * child["y"], 4),
+        "y": round(parent["y"] + s * child["x"] + c * child["y"], 4),
+        "z": round(parent["z"] + child["z"], 4),
+        "roll": child["roll"],
+        "pitch": child["pitch"],
+        "yaw": round(yaw, 4),
+    }
+
+
+def uri_model_key(uri: str) -> str:
+    """Return the model name of a 'model://name' or Fuel 'https://.../models/name' URI."""
+    return uri.strip().rstrip("/").split("/")[-1].replace("model://", "")
+
+
+def _pose_element(el: ET.Element) -> Tuple[Dict[str, float], Optional[str]]:
+    pose_el = el.find("pose")
+    if pose_el is None:
+        return dict(ZERO_POSE), None
+    relative_to = pose_el.attrib.get("relative_to") or None
+    if relative_to == "__model__":
+        relative_to = None
+    return parse_pose(pose_el.text), relative_to
+
+
+def _is_static(el: ET.Element) -> bool:
+    static_el = el.find("static")
+    return bool(static_el is not None and static_el.text and static_el.text.strip().lower() == "true")
+
+
+def collect_world_entities(world: ET.Element) -> List[Dict[str, Any]]:
+    """
+    Collect every top-level world <model> and <include> with its world-frame pose.
+
+    Returns dicts with keys: name, model_type, pose, sdf_static, element.
+    Named frames of inline models (and their nested <include>/<model> children) are
+    registered as '<model>::<frame>' so includes using pose relative_to can be resolved.
+    """
+    frames: Dict[str, Dict[str, float]] = {}
+    entities: List[Dict[str, Any]] = []
+
+    for model in world.findall("model"):
+        name = (model.get("name") or "").strip()
+        if not name:
+            continue
+        model_pose, rel = _pose_element(model)
+        if rel:
+            raise ValueError(f"World model '{name}' uses pose relative_to='{rel}' (unsupported).")
+        frames[name] = model_pose
+
+        local: Dict[str, Dict[str, float]] = {}
+        for sub in model.findall("model"):
+            local[(sub.get("name") or "").strip()] = _pose_element(sub)[0]
+        for inc in model.findall("include"):
+            inc_name = (inc.findtext("name") or uri_model_key(inc.findtext("uri") or "")).strip()
+            local[inc_name] = _pose_element(inc)[0]
+        for frame in model.findall("frame"):
+            frame_pose, frame_rel = _pose_element(frame)
+            base = local.get(frame_rel, ZERO_POSE) if frame_rel else ZERO_POSE
+            if frame_rel and frame_rel not in local:
+                raise ValueError(
+                    f"Frame '{name}::{frame.get('name')}' is relative to unknown '{frame_rel}'."
+                )
+            local[(frame.get("name") or "").strip()] = compose_poses(base, frame_pose)
+        for local_name, local_pose in local.items():
+            frames[f"{name}::{local_name}"] = compose_poses(model_pose, local_pose)
+
+        entities.append({
+            "name": name,
+            "model_type": name,
+            "pose": model_pose,
+            "sdf_static": _is_static(model),
+            "element": model,
+        })
+
+    for inc in world.findall("include"):
+        uri = (inc.findtext("uri") or "").strip()
+        model_type = uri_model_key(uri)
+        name = (inc.findtext("name") or model_type).strip()
+        if not name:
+            continue
+        local_pose, rel = _pose_element(inc)
+        if rel:
+            if rel not in frames:
+                raise ValueError(f"Include '{name}' pose is relative to unknown frame '{rel}'.")
+            pose = compose_poses(frames[rel], local_pose)
+        else:
+            pose = local_pose
+        frames[name] = pose
+        entities.append({
+            "name": name,
+            "model_type": model_type,
+            "pose": pose,
+            "sdf_static": _is_static(inc),
+            "element": inc,
+        })
+
+    names = Counter(e["name"] for e in entities)
+    duplicates = sorted(n for n, cnt in names.items() if cnt > 1)
+    if duplicates:
+        raise ValueError(f"Duplicate world entity names (Gazebo requires unique names): {duplicates}")
+    return entities
+
+
+def find_supporting_fixture(
+    item: Dict[str, Any],
+    fixtures: List[Dict[str, Any]],
+    model_meta: Dict[str, Any],
+    margin: float = 0.05,
+) -> Optional[Dict[str, Any]]:
+    """
+    Return the fixture whose declared top-surface footprint lies under the object.
+
+    Uses 'support_footprint_m' ([size_x, size_y] in the fixture frame) from the model
+    registry. When several fixtures qualify, the highest one below the object wins.
+    """
+    ix, iy, iz = item["pose"]["x"], item["pose"]["y"], item["pose"]["z"]
+    best: Optional[Dict[str, Any]] = None
+    for fx in fixtures:
+        footprint = model_meta.get(fx["model_type"], {}).get("support_footprint_m")
+        if not footprint:
+            continue
+        fp = fx["pose"]
+        if iz < fp["z"] - margin:
+            continue
+        dx, dy = ix - fp["x"], iy - fp["y"]
+        c, s = math.cos(fp["yaw"]), math.sin(fp["yaw"])
+        lx, ly = c * dx + s * dy, -s * dx + c * dy
+        if abs(lx) <= footprint[0] / 2.0 + margin and abs(ly) <= footprint[1] / 2.0 + margin:
+            if best is None or fp["z"] > best["pose"]["z"]:
+                best = fx
+    return best
+
+
 def build_scene_graph(
     sdf_path: str,
     zones_path: str,
@@ -173,8 +341,6 @@ def build_scene_graph(
     if world is None:
         raise ValueError("No <world> tag found in SDF.")
 
-    includes = world.findall("include")
-
     # Initialize hierarchical zone containers
     zones_output: Dict[str, Dict[str, Any]] = {}
     for zone_id, zone_data in zones_cfg.items():
@@ -196,6 +362,7 @@ def build_scene_graph(
             "description": zone_data.get("description", ""),
             "bounds": zone_data.get("bounds"),
             "centroid": zone_data.get("centroid"),
+            "floor_level": zone_data.get("floor_level", "ground"),
             "summary": {},
             "aisles": aisles_dict if aisles_dict else None,
             "fixtures": {},
@@ -212,29 +379,24 @@ def build_scene_graph(
     total_parsed = 0
     skipped_infrastructure = 0
 
-    for inc in includes:
-        name_el = inc.find("name")
-        uri_el = inc.find("uri")
-        pose_el = inc.find("pose")
-        static_el = inc.find("static")
-
-        if name_el is None or not name_el.text:
-            continue
-
-        model_name = name_el.text.strip()
-        model_uri = uri_el.text.strip() if uri_el is not None and uri_el.text else model_name
-        pose_str = pose_el.text.strip() if pose_el is not None and pose_el.text else None
-        sdf_static = (
-            static_el.text.strip().lower() == "true"
-            if static_el is not None and static_el.text
-            else False
+    entities = collect_world_entities(world)
+    unknown = sorted({e["model_type"] for e in entities if e["model_type"] not in model_meta})
+    if unknown:
+        raise ValueError(
+            f"Model type(s) {unknown} are in {os.path.basename(sdf_path)} but not in "
+            f"{os.path.basename(weights_path)}. Add their role/weight/description first."
         )
 
+    for ent in entities:
+        model_name = ent["name"]
+        model_uri = ent["model_type"]
+        sdf_static = ent["sdf_static"]
+
         # Record any DetachableJoint plugins on this model
-        for parent_id, child_id, detach_topic in extract_detachable_joints(inc, model_name):
+        for parent_id, child_id, detach_topic in extract_detachable_joints(ent["element"], model_name):
             sdf_joints[child_id] = (parent_id, detach_topic)
 
-        meta = model_meta.get(model_uri, {})
+        meta = model_meta[model_uri]
         role = meta.get("role", "object")
         weight_kg = meta.get("weight_kg")
         category = meta.get("category", "generic")
@@ -244,8 +406,8 @@ def build_scene_graph(
             skipped_infrastructure += 1
             continue
 
-        pose = parse_pose(pose_str)
-        zone_id = find_zone_for_model(pose["x"], pose["y"], zones_cfg)
+        pose = ent["pose"]
+        zone_id = find_zone_for_model(pose["x"], pose["y"], zones_cfg, pose["z"])
         total_parsed += 1
 
         if role == "location":
@@ -292,7 +454,6 @@ def build_scene_graph(
     edges: List[Dict[str, Any]] = []
 
     for zone_id, item in raw_objects:
-        ix, iy, iz = item["pose"]["x"], item["pose"]["y"], item["pose"]["z"]
         matched_parent: Optional[Dict[str, Any]] = None
         edge_relation = "CONTAINS"
         edge_meta: Dict[str, Any] = {}
@@ -307,27 +468,12 @@ def build_scene_graph(
                     item["detach_topic"] = detach_topic
                     edge_meta["detach_topic"] = detach_topic
 
-        # 2. Geometric containment for small_box on Picking_Shelves
-        elif item["model_type"] == "small_box":
-            for _, _, loc in all_fixtures.values():
-                if loc["model_type"] == "Picking_Shelves":
-                    lx, ly = loc["pose"]["x"], loc["pose"]["y"]
-                    if math.hypot(ix - lx, iy - ly) < 0.05:
-                        matched_parent = loc
-                        tier = max(1, min(6, round((iz - 0.2) / 0.3) + 1))
-                        item["shelf_tier"] = tier
-                        edge_meta["shelf_tier"] = tier
-                        break
-
-        # 3. Fallback proximity matching for drills if not in SDF joints
-        elif "cordless_drill" in item["model_type"]:
-            for _, _, loc in all_fixtures.values():
-                if loc["model_type"] == "wall_mount_bracket":
-                    lx, ly = loc["pose"]["x"], loc["pose"]["y"]
-                    if math.hypot(ix - lx, iy - ly) <= 1.0:
-                        matched_parent = loc
-                        edge_relation = "MOUNTED_ON"
-                        break
+        # 2. Object resting on a fixture's declared support surface (pedestal, conveyor, ...)
+        else:
+            fixture_list = [loc for _, _, loc in all_fixtures.values()]
+            matched_parent = find_supporting_fixture(item, fixture_list, model_meta)
+            if matched_parent is not None:
+                edge_relation = "SUPPORTS"
 
         if matched_parent is not None:
             item["parent_location"] = matched_parent["id"]
@@ -426,10 +572,12 @@ def build_scene_graph(
 
 
 def main():
-    sdf_path = "src/warehouse_sim/worlds/warehouse.sdf"
-    zones_path = "src/llm_planner/tools/zone_config.json"
-    weights_path = "src/llm_planner/tools/model_weights.json"
-    output_path = "src/llm_planner/knowledge_base/warehouse_scene_graph.json"
+    tools_dir = os.path.dirname(os.path.abspath(__file__))
+    src_dir = os.path.abspath(os.path.join(tools_dir, "..", ".."))
+    sdf_path = os.path.join(src_dir, "warehouse_sim", "worlds", "warehouse.sdf")
+    zones_path = os.path.join(tools_dir, "zone_config.json")
+    weights_path = os.path.join(tools_dir, "model_weights.json")
+    output_path = os.path.join(src_dir, "llm_planner", "knowledge_base", "warehouse_scene_graph.json")
 
     print(f"Parsing SDF:   {sdf_path}")
     print(f"Using zones:   {zones_path}")

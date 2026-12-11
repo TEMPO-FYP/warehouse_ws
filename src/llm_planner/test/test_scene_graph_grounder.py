@@ -7,6 +7,8 @@ and real object weight extraction for Stage 2.
 """
 
 import json
+import os
+import tempfile
 from unittest.mock import MagicMock, patch
 import unittest
 
@@ -20,6 +22,38 @@ from llm_planner.scene_graph_grounder import (
     extract_objects_dict,
     load_scene_graph,
 )
+
+
+def _aisle_scene_graph():
+    """Minimal synthetic scene graph with an aisle level (the real world has none)."""
+    shelf = {
+        "id": "shelf_A1", "model_type": "shelf", "role": "location", "category": "storage_rack",
+        "description": "", "pose": {"x": 1.0, "y": 1.0, "z": 0.0, "roll": 0.0, "pitch": 0.0, "yaw": 0.0},
+        "sdf_static": True, "zone_id": "store", "aisle_id": "aisle_A",
+        "children_summary": {"box": 1},
+        "children": [{
+            "id": "box_A1_1", "model_type": "box", "role": "object", "category": "inventory",
+            "description": "", "pose": {"x": 1.0, "y": 1.0, "z": 0.5, "roll": 0.0, "pitch": 0.0, "yaw": 0.0},
+            "sdf_static": False, "weight_kg": 1.0, "zone_id": "store",
+            "parent_location": "shelf_A1", "aisle_id": "aisle_A",
+        }],
+    }
+    return {"warehouse": {
+        "name": "Synthetic", "summary": {}, "inter_zone_distances_m": {"store": {"store": 0.0}},
+        "zones": {"store": {
+            "name": "Store", "description": "", "bounds": None, "centroid": [0.0, 0.0],
+            "summary": {"total_fixtures": 1, "total_objects": 1, "aisle_count": 1},
+            "aisles": {"aisle_A": {
+                "name": "Aisle A", "description": "", "tags": [], "bounds": None,
+                "centroid": [1.0, 1.0],
+                "summary": {"total_fixtures": 1, "total_objects": 1,
+                            "fixture_counts": {"shelf": 1}, "object_counts": {"box": 1}},
+                "fixtures": {"shelf_A1": shelf},
+            }},
+            "fixtures": {}, "free_objects": [],
+        }},
+        "edges": [],
+    }}
 
 
 class TestSceneGraphNavigator(unittest.TestCase):
@@ -38,148 +72,143 @@ class TestSceneGraphNavigator(unittest.TestCase):
         self.assertEqual(len(self.nav.memory), 0)
 
         view = self.nav.render_scene_view()
-        self.assertIn("[COLLAPSED] Zone 'picking_zone'", view)
-        self.assertIn("[COLLAPSED] Zone 'packing_zone'", view)
-        self.assertIn("[COLLAPSED] Zone 'staging_area'", view)
-        self.assertIn("[COLLAPSED] Zone 'hazmat_zone'", view)
-        self.assertIn("[COLLAPSED] Zone 'maintenance_zone'", view)
+        for zone in ("mezzanine", "conveyor_station", "south_floor", "north_floor"):
+            self.assertIn(f"[COLLAPSED] Zone '{zone}'", view)
+        # Collapsed zones show summaries only, never concrete IDs
+        self.assertNotIn("test_block_4", view)
 
-    def test_expand_zone_and_aisle(self):
-        """Expanding picking_zone and aisle_1 exposes the 14 shelves in aisle_1."""
-        expanded = self.nav.expand(["picking_zone", "aisle_1"])
-        self.assertIn("picking_zone", self.nav.expanded_zones)
-        self.assertIn("aisle_1", self.nav.expanded_aisles)
-        self.assertIn("picking_zone", self.nav.memory)
-        self.assertIn("aisle_1", self.nav.memory)
+    def test_expand_zone_exposes_fixtures(self):
+        """Expanding south_floor lists its 5 pedestals (still collapsed)."""
+        self.nav.expand(["south_floor"])
+        self.assertIn("south_floor", self.nav.expanded_zones)
+        self.assertIn("south_floor", self.nav.memory)
 
         view = self.nav.render_scene_view()
-        self.assertIn("[EXPANDED] Zone 'picking_zone'", view)
-        self.assertIn("[EXPANDED] Aisle 'aisle_1'", view)
-        self.assertIn("Picking_Shelves.001", view)
-        # aisle_2 should remain collapsed
-        self.assertIn("[COLLAPSED] Aisle 'aisle_2'", view)
+        self.assertIn("[EXPANDED] Zone 'south_floor'", view)
+        for n in (1, 3, 4, 5, 6):
+            self.assertIn(f"[COLLAPSED] Fixture 'test_pedestal_{n}'", view)
+        self.assertIn("[COLLAPSED] Zone 'north_floor'", view)
 
     def test_expand_fixture_auto_expands_parents(self):
-        """Expanding a fixture directly auto-expands its parent aisle and zone."""
-        expanded = self.nav.expand(["Picking_Shelves.001"])
-        self.assertIn("Picking_Shelves.001", self.nav.expanded_fixtures)
-        self.assertIn("aisle_1", self.nav.expanded_aisles)
-        self.assertIn("picking_zone", self.nav.expanded_zones)
+        """Expanding a fixture directly auto-expands its parent zone."""
+        self.nav.expand(["test_pedestal_4"])
+        self.assertIn("test_pedestal_4", self.nav.expanded_fixtures)
+        self.assertIn("south_floor", self.nav.expanded_zones)
 
         view = self.nav.render_scene_view()
-        self.assertIn("[EXPANDED] Fixture 'Picking_Shelves.001'", view)
-        self.assertIn("small_box_001_1", view)
-        self.assertIn("small_box_001_6", view)
+        self.assertIn("[EXPANDED] Fixture 'test_pedestal_4'", view)
+        self.assertIn("test_block_4", view)
 
     def test_collapse_cascades_to_children(self):
-        """Collapsing a zone folds its active aisles and fixtures."""
-        self.nav.expand(["Picking_Shelves.001"])
-        self.assertIn("Picking_Shelves.001", self.nav.expanded_fixtures)
+        """Collapsing a zone folds its active fixtures."""
+        self.nav.expand(["test_pedestal_4"])
+        self.assertIn("test_pedestal_4", self.nav.expanded_fixtures)
 
-        collapsed = self.nav.collapse(["picking_zone"])
-        self.assertIn("picking_zone", collapsed)
-        self.assertNotIn("picking_zone", self.nav.expanded_zones)
-        self.assertNotIn("aisle_1", self.nav.expanded_aisles)
-        self.assertNotIn("Picking_Shelves.001", self.nav.expanded_fixtures)
+        collapsed = self.nav.collapse(["south_floor"])
+        self.assertIn("south_floor", collapsed)
+        self.assertNotIn("south_floor", self.nav.expanded_zones)
+        self.assertNotIn("test_pedestal_4", self.nav.expanded_fixtures)
 
         # Memory retains that they were inspected earlier
-        self.assertIn("Picking_Shelves.001", self.nav.memory)
+        self.assertIn("test_pedestal_4", self.nav.memory)
 
     def test_memory_trace_rendering(self):
         """Memory trace records turn number, action, nodes, and reasoning."""
-        self.nav.record_action(
-            1, "expand", ["picking_zone"], "Looking for picking zone"
-        )
-        self.nav.record_action(
-            2, "expand", ["aisle_1"], "Looking for shelf in aisle 1"
-        )
+        self.nav.record_action(1, "expand", ["south_floor"], "Looking for pedestals")
+        self.nav.record_action(2, "expand", ["test_pedestal_4"], "Looking for the box on pedestal 4")
         trace = self.nav.render_memory_trace()
         self.assertIn("Turn 1: action='expand'", trace)
         self.assertIn("Turn 2: action='expand'", trace)
-        self.assertIn("Looking for shelf in aisle 1", trace)
+        self.assertIn("Looking for the box on pedestal 4", trace)
 
     def test_get_grounded_entities_and_environment_prompt(self):
-        """Valid entities include exposed physical fixtures and objects (not semantic zones/aisles)."""
-        self.nav.expand(["Picking_Shelves.001", "packing_zone"])
+        """Valid entities include exposed physical fixtures and objects (not semantic zones)."""
+        self.nav.expand(["test_pedestal_4", "conveyor_station"])
         valid_objs, valid_locs, objs_meta = self.nav.get_grounded_entities()
 
-        # Children of Picking_Shelves.001
-        self.assertIn("small_box_001_1", valid_objs)
-        self.assertIn("small_box_001_1", valid_locs)
-        self.assertIn("Picking_Shelves.001", valid_locs)
-        self.assertIn("Packing_Station", valid_locs)
-        # Shelves in collapsed aisles (e.g. aisle_2 -> Picking_Shelves.014) must NOT be exposed
-        self.assertNotIn("Picking_Shelves.014", valid_locs)
-        # Semantic zones and aisles must NOT be valid navigate_to / place targets
-        self.assertNotIn("aisle_1", valid_locs)
-        self.assertNotIn("aisle_2", valid_locs)
-        self.assertNotIn("staging_area", valid_locs)
-        self.assertNotIn("packing_zone", valid_locs)
-        self.assertNotIn("picking_zone", valid_locs)
+        self.assertIn("test_block_4", valid_objs)
+        self.assertIn("test_block_4", valid_locs)
+        self.assertIn("test_pedestal_4", valid_locs)
+        self.assertIn("conveyor_belt", valid_locs)
+        self.assertIn("robot_base", valid_locs)
+        # Fixtures in collapsed zones must NOT be exposed
+        self.assertNotIn("test_pedestal_2", valid_locs)
+        self.assertNotIn("test_pedestal_9", valid_locs)
+        # Semantic zones must NOT be valid navigate_to / place targets
+        for zone in ("south_floor", "conveyor_station", "north_floor", "mezzanine"):
+            self.assertNotIn(zone, valid_locs)
 
-        # Object metadata includes exact weight and parent location
-        meta_1 = objs_meta["small_box_001_1"]
-        self.assertEqual(meta_1["weight_kg"], 2.0)
-        self.assertEqual(meta_1["parent_location"], "Picking_Shelves.001")
-        self.assertEqual(meta_1["shelf_tier"], 1)
+        # Object metadata includes exact simulated weight and parent location
+        meta = objs_meta["test_block_4"]
+        self.assertEqual(meta["weight_kg"], 0.08)
+        self.assertEqual(meta["parent_location"], "test_pedestal_4")
 
-        # Formatted environment prompt
         env_text = self.nav.format_grounded_environment()
         self.assertIn("GROUNDED 3D SCENE GRAPH ENVIRONMENT", env_text)
-        self.assertIn("small_box_001_1", env_text)
-        self.assertIn("Picking_Shelves.001", env_text)
+        self.assertIn("test_block_4", env_text)
+        self.assertIn("conveyor_belt", env_text)
         self.assertIn("Inter-Zone Distance Matrix", env_text)
+
+
+class TestSceneGraphMatchesWorld(unittest.TestCase):
+    """The knowledge-base scene graph must contain exactly the entities in warehouse.sdf."""
+
+    def test_entities_match_world(self):
+        sg = load_scene_graph()["warehouse"]
+        ids = set()
+        for zone in sg["zones"].values():
+            fixtures = dict(zone.get("fixtures", {}))
+            for aisle in (zone.get("aisles") or {}).values():
+                fixtures.update(aisle.get("fixtures", {}))
+            for fid, f in fixtures.items():
+                ids.add(fid)
+                ids.update(c["id"] for c in f.get("children", []))
+            ids.update(o["id"] for o in zone.get("free_objects", []))
+
+        expected = {"conveyor_belt", "robot_base", "tray"}
+        expected |= {f"test_pedestal_{n}" for n in range(1, 11)}
+        expected |= {f"test_block_{n}" for n in range(1, 11)}
+        self.assertEqual(ids, expected)
+
+    def test_boxes_rest_on_their_pedestals(self):
+        nav = SceneGraphNavigator(load_scene_graph())
+        nav.expand([f"test_pedestal_{n}" for n in range(1, 11)])
+        _, _, meta = nav.get_grounded_entities()
+        for n in range(1, 11):
+            self.assertEqual(meta[f"test_block_{n}"]["parent_location"], f"test_pedestal_{n}")
 
 
 class TestSceneGraphGrounder(unittest.TestCase):
     @patch("llm_planner.scene_graph_grounder.call_llm_chat")
     def test_ground_mission_multi_turn_to_done(self, mock_call_llm):
         """Simulates interactive SayPlan search loop to locate a box and destination."""
-        turn_1_resp = json.dumps({
-            "action": "expand",
-            "nodes": ["picking_zone", "packing_zone"],
-            "reasoning": "Need to check picking storage and packing stations",
-        })
-        turn_2_resp = json.dumps({
-            "action": "expand",
-            "nodes": ["aisle_1"],
-            "reasoning": "Checking aisle 1 for shelves",
-        })
-        turn_3_resp = json.dumps({
-            "action": "expand",
-            "nodes": ["Picking_Shelves.001"],
-            "reasoning": "Inspecting shelves for boxes",
-        })
-        turn_4_resp = json.dumps({
-            "action": "done",
-            "nodes": [],
-            "reasoning": "Located small_box_001_1 and Packing_Station",
-        })
-
         mock_call_llm.side_effect = [
-            turn_1_resp,
-            turn_2_resp,
-            turn_3_resp,
-            turn_4_resp,
+            json.dumps({"action": "expand", "nodes": ["south_floor", "conveyor_station"],
+                        "reasoning": "Need pedestals and the conveyor"}),
+            json.dumps({"action": "expand", "nodes": ["test_pedestal_4"],
+                        "reasoning": "Inspecting pedestal 4 for its box"}),
+            json.dumps({"action": "expand", "nodes": ["conveyor_belt"],
+                        "reasoning": "Destination conveyor"}),
+            json.dumps({"action": "done", "nodes": [],
+                        "reasoning": "Located test_block_4 and conveyor_belt"}),
         ]
 
         grounder = SceneGraphGrounder(client=MagicMock(), max_turns=6)
         result = grounder.ground_mission(
-            "Move a small box from aisle 1 to a packing station."
+            "Move the box on pedestal 4 to the conveyor belt."
         )
 
         self.assertEqual(result.turns_used, 4)
-        self.assertIn("small_box_001_1", result.valid_entities["objects"])
-        self.assertIn("Picking_Shelves.001", result.valid_entities["locations"])
-        self.assertIn("Packing_Station", result.valid_entities["locations"])
+        self.assertIn("test_block_4", result.valid_entities["objects"])
+        self.assertIn("test_pedestal_4", result.valid_entities["locations"])
+        self.assertIn("conveyor_belt", result.valid_entities["locations"])
         self.assertEqual(len(result.action_history), 4)
 
     def test_extract_objects_dict(self):
         """Tests extracting object weights from grounded scene for subtasks."""
         grounded_meta = {
-            "small_box_001_1": {"weight_kg": 2.0},
-            "Pallet_Standard": {"weight_kg": 25.0},
-            "cordless_drill": {"weight_kg": 1.5},
+            "test_block_4": {"weight_kg": 0.08},
+            "tray": {"weight_kg": 1.0},
         }
         mock_result = GroundedSceneResult(
             environment_prompt="",
@@ -190,13 +219,13 @@ class TestSceneGraphGrounder(unittest.TestCase):
         )
 
         subtasks = [
-            {"id": "T1", "args": {"object": "small_box_001_1"}},
-            {"id": "T2", "args": {"object": "Pallet_Standard"}},
+            {"id": "T1", "args": {"object": "test_block_4"}},
+            {"id": "T2", "args": {"object": "tray"}},
         ]
 
         objs = extract_objects_dict(mock_result, subtasks)
-        self.assertEqual(objs["small_box_001_1"]["weight_kg"], 2.0)
-        self.assertEqual(objs["Pallet_Standard"]["weight_kg"], 25.0)
+        self.assertEqual(objs["test_block_4"]["weight_kg"], 0.08)
+        self.assertEqual(objs["tray"]["weight_kg"], 1.0)
 
         # Missing object should raise KeyError cleanly (no fallback)
         missing_subtask = [{"id": "T3", "args": {"object": "non_existent_box"}}]
@@ -206,47 +235,25 @@ class TestSceneGraphGrounder(unittest.TestCase):
     @patch("llm_planner.scene_graph_grounder.call_llm_chat")
     def test_ground_mission_retry_on_malformed_shape(self, mock_call_llm):
         """Tests that malformed JSON shape (e.g. nodes: null) triggers corrective feedback and recovers."""
-        # Turn 1: Malformed nodes (null instead of list)
-        turn_1_resp = json.dumps({
-            "action": "expand",
-            "nodes": None,
-            "reasoning": "Need to check picking zone",
-        })
-        # Turn 2: Valid expand
-        turn_2_resp = json.dumps({
-            "action": "expand",
-            "nodes": ["picking_zone", "Packing_Station"],
-            "reasoning": "Need to check picking zone and packing station",
-        })
-        # Turn 3: Done
-        turn_3_resp = json.dumps({
-            "action": "done",
-            "nodes": [],
-            "reasoning": "Located entities",
-        })
-
-        mock_call_llm.side_effect = [turn_1_resp, turn_2_resp, turn_3_resp]
+        mock_call_llm.side_effect = [
+            json.dumps({"action": "expand", "nodes": None, "reasoning": "Need south floor"}),
+            json.dumps({"action": "expand", "nodes": ["south_floor", "conveyor_belt"],
+                        "reasoning": "Need south floor and the conveyor"}),
+            json.dumps({"action": "done", "nodes": [], "reasoning": "Located entities"}),
+        ]
 
         grounder = SceneGraphGrounder(client=MagicMock(), max_turns=6)
         result = grounder.ground_mission("Move a box.")
-        self.assertIn("picking_zone", result.expanded_nodes)
+        self.assertIn("south_floor", result.expanded_nodes)
         self.assertEqual(result.turns_used, 3)
 
     @patch("llm_planner.scene_graph_grounder.call_llm_chat")
     def test_ground_mission_retry_on_unrecognized_action(self, mock_call_llm):
         """Tests that unrecognized action triggers corrective retry feedback and recovers."""
-        turn_1_resp = json.dumps({
-            "action": "fly_to",
-            "nodes": ["picking_zone"],
-            "reasoning": "invalid action",
-        })
-        turn_2_resp = json.dumps({
-            "action": "done",
-            "nodes": [],
-            "reasoning": "done now",
-        })
-
-        mock_call_llm.side_effect = [turn_1_resp, turn_2_resp]
+        mock_call_llm.side_effect = [
+            json.dumps({"action": "fly_to", "nodes": ["south_floor"], "reasoning": "invalid action"}),
+            json.dumps({"action": "done", "nodes": [], "reasoning": "done now"}),
+        ]
 
         grounder = SceneGraphGrounder(client=MagicMock(), max_turns=6)
         result = grounder.ground_mission("Move a box.")
@@ -254,45 +261,26 @@ class TestSceneGraphGrounder(unittest.TestCase):
 
     @patch("llm_planner.scene_graph_grounder.call_llm_chat")
     def test_ground_mission_retry_on_premature_done_in_aisle(self, mock_call_llm):
-        """Tests that premature 'done' with an unexpanded aisle triggers interactive rejection and self-corrects."""
-        # Turn 1: Expand picking_zone and aisle_1
-        turn_1_resp = json.dumps({
-            "action": "expand",
-            "nodes": ["picking_zone", "aisle_1"],
-            "reasoning": "Need to check picking zone aisle 1",
-        })
-        # Turn 2: Premature done (no shelf fixture expanded yet)
-        turn_2_resp = json.dumps({
-            "action": "done",
-            "nodes": [],
-            "reasoning": "Found aisle 1 containing boxes",
-        })
-        # Turn 3: Self-correction: expand Picking_Shelves.001
-        turn_3_resp = json.dumps({
-            "action": "expand",
-            "nodes": ["Picking_Shelves.001"],
-            "reasoning": "Expanding Picking_Shelves.001 to reveal box IDs",
-        })
-        # Turn 4: Valid done
-        turn_4_resp = json.dumps({
-            "action": "done",
-            "nodes": [],
-            "reasoning": "Located small_box_001_1 on Picking_Shelves.001",
-        })
-
+        """Premature 'done' after expanding only an aisle is rejected (synthetic aisle graph)."""
         mock_call_llm.side_effect = [
-            turn_1_resp,
-            turn_2_resp,
-            turn_3_resp,
-            turn_4_resp,
+            json.dumps({"action": "expand", "nodes": ["store", "aisle_A"], "reasoning": "Check aisle A"}),
+            json.dumps({"action": "done", "nodes": [], "reasoning": "Found aisle A containing boxes"}),
+            json.dumps({"action": "expand", "nodes": ["shelf_A1"], "reasoning": "Reveal box IDs"}),
+            json.dumps({"action": "done", "nodes": [], "reasoning": "Located box_A1_1"}),
         ]
 
-        grounder = SceneGraphGrounder(client=MagicMock(), max_turns=6)
-        result = grounder.ground_mission("Pick up a small box from aisle 1.")
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            json.dump(_aisle_scene_graph(), f)
+            path = f.name
+        try:
+            grounder = SceneGraphGrounder(client=MagicMock(), max_turns=6, scene_graph_path=path)
+            result = grounder.ground_mission("Pick up a box from aisle A.")
+        finally:
+            os.unlink(path)
 
         self.assertEqual(result.turns_used, 4)
-        self.assertIn("Picking_Shelves.001", result.expanded_nodes)
-        self.assertIn("small_box_001_1", result.valid_entities["objects"])
+        self.assertIn("shelf_A1", result.expanded_nodes)
+        self.assertIn("box_A1_1", result.valid_entities["objects"])
 
 
 class TestDAGValidatorCheck6(unittest.TestCase):

@@ -236,8 +236,8 @@ The core intelligence package implementing the 3-stage grounded planning and tax
 | **[planner_node.py](file:///home/taha/Desktop/FYP/warehouse_ws/src/llm_planner/llm_planner/planner_node.py)** | `LLMPlannerNode`: ROS 2 node hosting the `/plan_mission` Action Server and publishing validated plans to `/mission/plan` (`std_msgs/String`). |
 
 #### Knowledge Base (`src/llm_planner/knowledge_base/`) & Offline Scene Graph Tool (`src/llm_planner/tools/`):
-- **[warehouse_scene_graph.json](file:///home/taha/Desktop/FYP/warehouse_ws/src/llm_planner/knowledge_base/warehouse_scene_graph.json)**: Auto-generated 4-layer scene graph of `warehouse.sdf` containing **5 functional zones** (`picking_zone` with `aisle_1`..`aisle_7`, `packing_zone`, `staging_area`, `hazmat_zone`, `maintenance_zone`), **110 fixtures** (shelves, tables, pallets, cardboard boxes, clutter), **614 manipulable objects** with ground-truth 3D poses and `weight_kg`, and a precomputed Euclidean **inter-zone distance matrix**.
-- **[parse_sdf_to_scene_graph.py](file:///home/taha/Desktop/FYP/warehouse_ws/src/llm_planner/tools/parse_sdf_to_scene_graph.py)**: Offline parser that reads `src/warehouse_sim/worlds/warehouse.sdf`, [zone_config.json](file:///home/taha/Desktop/FYP/warehouse_ws/src/llm_planner/tools/zone_config.json), and [model_weights.json](file:///home/taha/Desktop/FYP/warehouse_ws/src/llm_planner/tools/model_weights.json), resolves Gazebo `<plugin name="gazebo::gz::systems::DetachableJoint">` attachments and vertical Z-stacking (`on_top_of`), and outputs `warehouse_scene_graph.json`.
+- **[warehouse_scene_graph.json](file:///home/taha/Desktop/FYP/warehouse_ws/src/llm_planner/knowledge_base/warehouse_scene_graph.json)**: Auto-generated scene graph of the current `warehouse.sdf` (reduced `Distribution_Warehouse` world) containing **4 zones** (`mezzanine` [elevated, z = 5.05 m, not reachable by ground robots], `conveyor_station`, `south_floor`, `north_floor`), **12 fixtures** (10 `test_pedestal_*`, `conveyor_belt`, `robot_base`), **11 manipulable objects** (10 `test_block_*` graspable boxes at 0.08 kg, each on its pedestal, plus the conveyor `tray`), ground-truth 3D poses and `weight_kg`, and a precomputed Euclidean **inter-zone distance matrix**. Contains exactly the entities in the world (enforced by `test_scene_graph_grounder.py::TestSceneGraphMatchesWorld`).
+- **[parse_sdf_to_scene_graph.py](file:///home/taha/Desktop/FYP/warehouse_ws/src/llm_planner/tools/parse_sdf_to_scene_graph.py)**: Offline parser that reads every top-level `<include>` and inline `<model>` of `src/warehouse_sim/worlds/warehouse.sdf` (resolving `relative_to` frame poses), assigns zones from [zone_config.json](file:///home/taha/Desktop/FYP/warehouse_ws/src/llm_planner/tools/zone_config.json) (bounds may include `z_min`/`z_max`), takes role/weight/description from [model_weights.json](file:///home/taha/Desktop/FYP/warehouse_ws/src/llm_planner/tools/model_weights.json), attaches objects to the fixture whose `support_footprint_m` they rest on (`SUPPORTS` edges) or to `DetachableJoint` parents (`MOUNTED_ON`), and outputs `warehouse_scene_graph.json`. Fails if the world contains a model type missing from `model_weights.json`. Run after any world change: `python3 src/llm_planner/tools/parse_sdf_to_scene_graph.py` (works from any directory).
 - **[master_skills.json](file:///home/taha/Desktop/FYP/warehouse_ws/src/llm_planner/knowledge_base/master_skills.json)**: Defines the 3 atomic robot primitive skills (strictly robot-agnostic):
   - `navigate_to` — inputs: `["location"]` (`required_capabilities: ["navigation"]`)
   - `pick` — inputs: `["object"]` (`required_capabilities: ["manipulation"]`)
@@ -256,11 +256,20 @@ The core intelligence package implementing the 3-stage grounded planning and tax
 ### 4.4 `solver_node` (`src/solver_node/`)
 Receives the validated, taxonomy-classified DAG on `/mission/plan` and allocates specific robot instances (e.g., `b1z1_1`, `bcr_arm_1`) to every subtask.
 - **[solver_node.py](file:///home/taha/Desktop/FYP/warehouse_ws/src/solver_node/solver_node/solver_node.py)** (`SolverNode`):
-  - Subscribes to `/mission/plan` (`std_msgs/String`).
-  - Validates incoming JSON envelope (`status == "ok"`, non-empty `subtasks`), extracts `itax_subclass` and `fleet` instances, dispatches to the solver, and publishes the assigned plan to `/mission/assigned_plan` (`std_msgs/String`).
+  - Subscribes to `/mission/plan` (`std_msgs/String`) and `/world/<world_name>/pose/info` (`tf2_msgs/TFMessage`, live robot poses mapped via `robot_controllers/config/controller_config.yaml` `gazebo_model_name`); publishes `/mission/assigned_plan` (`std_msgs/String`).
+  - Validates the incoming envelope (`status == "ok"`, non-empty `subtasks`), then **deterministically routes on `itax_subclass`** through `SOLVER_REGISTRY`. Subclasses without a dedicated solver yet fall back to `naive_chain_allocation` (with a warning).
+  - Parameters: `world_name` (`default`), `scene_graph_path`, `controller_config_path`, `robot_start_poses_json` (fallback poses = bringup spawn defaults), `pick_time_s` (30), `place_time_s` (25), `navigate_overhead_s` (5), `stationary_reach_m` (1.07).
+  - If a solver returns `infeasible`, the envelope is still published with `output.status == "infeasible"` and `output.reason`; `dispatcher_node` ignores non-`ok` plans (hook for replanning/reclassification).
+- **[hungarian.py](file:///home/taha/Desktop/FYP/warehouse_ws/src/solver_node/solver_node/hungarian.py)**: From-scratch Hungarian / Kuhn-Munkres LSAP (`solve_assignment`), O(n²m) shortest-augmenting-path form with dual potentials (equivalent to row/column reduction + minimum line cover). Supports rectangular matrices and forbidden pairs (`inf`/`None`, big-M), and reports `feasible = False` when no complete matching avoids forbidden pairs.
+- **[lsap_solver.py](file:///home/taha/Desktop/FYP/warehouse_ws/src/solver_node/solver_node/lsap_solver.py)** — **`ND[ST-SR-IA]` solver** (`solve_nd_st_sr_ia`, `solver_method: "hungarian_lsap"`):
+  - **Task = dependency chain** (weakly connected component of the DAG, topologically ordered); every subtask of a chain goes to the same robot.
+  - **Cost** `C[chain][robot]` = estimated completion time (s) = Euclidean travel along the chain's waypoints from the robot's current pose / `speed_m_s` + fixed `pick`/`place`/`navigate_to` durations.
+  - **Forbidden pairs** (`inf`): robot missing a required skill, picked object `weight_kg > payload_capacity_kg`, robot `status` not active, or stationary arm (`speed_m_s == 0` / no `navigate_to`) with a pick/place target beyond `stationary_reach_m`.
+  - Returns `infeasible` if `#chains > #robots` (violates `IA` → must be reclassified) or no feasible one-to-one matching exists.
+- **[world_model.py](file:///home/taha/Desktop/FYP/warehouse_ws/src/solver_node/solver_node/world_model.py)** (`WorldModel`): Planar positions for zones/aisles/fixtures/objects from `warehouse_scene_graph.json`, overlaid with the envelope's `objects` block (Stage 0 ground-truth `weight_kg` + `pose`) and live robot poses.
 - **[naive_solver.py](file:///home/taha/Desktop/FYP/warehouse_ws/src/solver_node/solver_node/naive_solver.py)**:
-  - Current baseline allocator (`allocate_subtasks`): extracts weakly connected components (dependency chains) in the subtask DAG, orders them deterministically, and assigns each connected chain to a single robot via round-robin over `fleet_robots` (default fallback `['b1z1_1']`) so sequential chains (`navigate_to -> pick -> navigate_to -> place`) stay on the same robot.
-  - **Active Development Area**: Adding and wiring the 7 dedicated mathematical solvers keyed by `itax_subclass` (Hungarian/LSAP for `ND[ST-SR-IA]`, Cloned-Agent LSAP for `ND[ST-SR-TA]`, VRP/m-TSP/GAP for `ID[ST-SR-TA]`, APSC ILP for `XD[ST-SR-IA]`, Precedence-Constrained m-TSP/MILP for `XD[ST-SR-TA]`, Set Partitioning for `XD[ST-MR-IA]`, and CFSTP MILP for `XD[ST-MR-TA]`).
+  - Baseline allocator (`allocate_subtasks`): assigns each weakly connected chain to a robot round-robin over `fleet_robots` (default `['b1z1_1']`). Used for subclasses not yet in `SOLVER_REGISTRY`.
+  - **Active Development Area**: Remaining dedicated solvers to register (Cloned-Agent LSAP for `ND[ST-SR-TA]`, VRP/m-TSP/GAP for `ID[ST-SR-TA]`, APSC ILP for `XD[ST-SR-IA]`, Precedence-Constrained m-TSP/MILP for `XD[ST-SR-TA]`, Set Partitioning for `XD[ST-MR-IA]`, and CFSTP MILP for `XD[ST-MR-TA]`).
 
 ---
 
@@ -395,6 +404,9 @@ All mission pipeline topic payloads use `std_msgs/msg/String` containing UTF-8 J
     "b1z1_1": { "robot_type": "b1z1", "skills": ["navigate_to", "pick", "place"] },
     "bcr_arm_1": { "robot_type": "bcr_arm", "skills": ["pick", "place"] }
   },
+  "objects": {
+    "first_aid_kit_1": { "weight_kg": 1.5, "pose": { "x": 3.1, "y": 4.2, "z": 0.5 }, "parent_location": "Picking_Shelves.001" }
+  },
   "plan": {
     "plan_id": "9f8c2b1a-...",
     "status": "ok",
@@ -425,10 +437,15 @@ All mission pipeline topic payloads use `std_msgs/msg/String` containing UTF-8 J
 {
   "id": "9f8c2b1a-...",
   "plan_id": "9f8c2b1a-...",
-  "itax_subclass": "ID[ST-SR-TA]",
+  "itax_subclass": "ND[ST-SR-IA]",
   "output": {
-    "status": "ok",
-    "solver_method": "naive_chain_allocation",
+    "status": "ok",                       // "infeasible" | "error" -> also carries "reason"
+    "solver_method": "hungarian_lsap",    // or "naive_chain_allocation" for unrouted subclasses
+    "assignment": [
+      { "task_index": 0, "subtask_ids": ["T1", "T2"], "robot": "b1z1_1", "estimated_cost_s": 61.4 }
+    ],
+    "total_cost": 61.4,
+    "cost_matrix": { "rows": ["chain_0"], "cols": ["b1z1_1", "bcr_arm_1"], "values": [[61.4, null]], "unit": "estimated_seconds" },
     "subtasks": [
       {
         "id": "T1",

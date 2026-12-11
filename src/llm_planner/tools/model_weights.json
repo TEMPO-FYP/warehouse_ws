@@ -1,106 +1,50 @@
 {
+  "_comment": "Metadata for every model type in the current warehouse.sdf. Keys are include URI names (model://<key> or Fuel model name) or inline <model> names. role: object | location | static_infrastructure. support_footprint_m: [size_x, size_y] of a location's top surface in its own frame; objects resting on it become its children. weight_kg values match the simulated mass.",
   "models": {
-    "small_box": {
-      "weight_kg": 2.0,
-      "role": "object",
-      "category": "inventory",
-      "description": "Standard small cardboard inventory box"
-    },
-    "55gal_Drum": {
-      "weight_kg": 180.0,
-      "role": "object",
-      "category": "heavy_container",
-      "description": "55-gallon steel chemical/storage drum"
-    },
-    "Pallet_Standard": {
-      "weight_kg": 25.0,
-      "role": "object",
-      "category": "bulk_goods",
-      "description": "Standard wooden warehouse pallet"
-    },
-    "cordless_drill_default_inertia": {
-      "weight_kg": 1.5,
-      "role": "object",
-      "category": "tool",
-      "description": "Cordless electric power drill"
-    },
-    "cordless_drill_auto_inertia": {
-      "weight_kg": 1.5,
-      "role": "object",
-      "category": "tool",
-      "description": "Cordless electric power drill"
-    },
-    "cordless_drill": {
-      "weight_kg": 1.5,
-      "role": "object",
-      "category": "tool",
-      "description": "Cordless electric power drill"
-    },
-    "wall_mount_bracket": {
-      "weight_kg": null,
-      "role": "location",
-      "category": "tool_mount",
-      "description": "Wall-mounted metal tool bracket fixture holding cordless power drills"
-    },
-    "Handtruck_01": {
-      "weight_kg": 15.0,
-      "role": "object",
-      "category": "transport_equipment",
-      "description": "Two-wheeled upright hand truck"
-    },
-    "Handtruck_02": {
-      "weight_kg": 15.0,
-      "role": "object",
-      "category": "transport_equipment",
-      "description": "Two-wheeled upright hand truck model 2"
-    },
-    "Hand_Cart": {
-      "weight_kg": 20.0,
-      "role": "object",
-      "category": "transport_equipment",
-      "description": "Four-wheeled flatbed hand utility cart"
-    },
-    "Pallet_Jack": {
-      "weight_kg": 70.0,
-      "role": "object",
-      "category": "transport_equipment",
-      "description": "Manual hydraulic pallet jack"
-    },
-    "Ladder": {
-      "weight_kg": 10.0,
-      "role": "object",
-      "category": "utility",
-      "description": "Portable warehouse maintenance ladder"
-    },
-    "Generator": {
-      "weight_kg": 120.0,
-      "role": "static_infrastructure",
-      "category": "heavy_equipment",
-      "description": "Elevated ceiling-mounted industrial backup power generator"
-    },
-    "Dumpster_Large": {
-      "weight_kg": 300.0,
-      "role": "location",
-      "category": "waste_disposal",
-      "description": "Large industrial outdoor waste dumpster disposal location"
-    },
-    "Packing_Station": {
-      "weight_kg": null,
-      "role": "location",
-      "category": "workstation",
-      "description": "Fixed warehouse packing station workbench location"
-    },
-    "Picking_Shelves": {
-      "weight_kg": null,
-      "role": "location",
-      "category": "storage_rack",
-      "description": "Multi-tier warehouse storage picking shelf fixture"
-    },
     "Distribution_Warehouse": {
       "weight_kg": null,
       "role": "static_infrastructure",
       "category": "building",
-      "description": "Warehouse building enclosure"
+      "description": "Warehouse building shell: walls, offices, mezzanine, stairs, pillars, loading dock and shipping container"
+    },
+    "ground_plane": {
+      "weight_kg": null,
+      "role": "static_infrastructure",
+      "category": "building",
+      "description": "Ground plane"
+    },
+    "test_pedestal": {
+      "weight_kg": null,
+      "role": "location",
+      "category": "pedestal",
+      "description": "Pick-and-place pedestal with a 0.18 x 0.18 m top surface 0.70 m above its floor",
+      "support_footprint_m": [0.18, 0.18]
+    },
+    "graspable_box": {
+      "weight_kg": 0.08,
+      "role": "object",
+      "category": "inventory",
+      "description": "Small graspable cardboard box (5.5 x 4.5 x 6 cm)"
+    },
+    "conveyor_belt": {
+      "weight_kg": null,
+      "role": "location",
+      "category": "conveyor",
+      "description": "5 m long conveyor belt (0.5 m wide) with its surface 0.5 m above the floor",
+      "support_footprint_m": [5.0, 0.505]
+    },
+    "robot_base": {
+      "weight_kg": null,
+      "role": "location",
+      "category": "robot_mount",
+      "description": "1 x 1 m robot mounting base (top surface 0.6 m high) for the stationary arm, beside the conveyor",
+      "support_footprint_m": [1.0, 1.0]
+    },
+    "tray": {
+      "weight_kg": 1.0,
+      "role": "object",
+      "category": "container",
+      "description": "Flat 0.47 x 0.47 m transport tray riding on the conveyor belt"
     }
   }
 }

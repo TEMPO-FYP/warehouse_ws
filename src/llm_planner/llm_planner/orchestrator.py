@@ -17,7 +17,7 @@ import networkx as nx
 
 from llm_planner.rag.few_shot_retrieval import CosineFewShotRetriever, load_examples
 from llm_planner.rag.skill_retrieval import CosineSkillRetriever, load_skill_bank
-from llm_planner.config import GEMINI_MODEL, GROQ_MODEL, LLM_PROVIDER, MAX_RETRIES
+from llm_planner.config import DEFAULT_MODEL, MAX_RETRIES
 from llm_planner.dag_builder import build_dag, validate_plan
 from llm_planner.llm_client import call_llm_chat, get_client
 from llm_planner.prompt_builder import SYSTEM_PROMPT, prepare_prompt
@@ -26,8 +26,6 @@ from llm_planner.scene_graph_grounder import (
     SceneGraphGrounder,
     extract_objects_dict,
 )
-
-DEFAULT_MODEL = GEMINI_MODEL if LLM_PROVIDER == "gemini" else GROQ_MODEL
 
 
 @dataclass

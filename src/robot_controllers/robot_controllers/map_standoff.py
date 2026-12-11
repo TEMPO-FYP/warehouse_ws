@@ -131,7 +131,21 @@ class OccupancyMap:
                 return False
         return True
 
-    def find_standoff_pose(
+    @staticmethod
+    def _is_clear_of_zones(
+        wx: float,
+        wy: float,
+        forbidden_zones: Optional[Sequence[Tuple[float, float, float]]],
+    ) -> bool:
+        """Return True iff `(wx, wy)` lies outside every `(x, y, radius)` exclusion zone."""
+        if not forbidden_zones:
+            return True
+        for ox, oy, radius in forbidden_zones:
+            if math.hypot(wx - ox, wy - oy) < radius:
+                return False
+        return True
+
+    def find_standoff_pose_checked(
         self,
         tx: float,
         ty: float,
@@ -142,8 +156,36 @@ class OccupancyMap:
         clearance_radius: float = 0.36,
         max_standoff_dist: Optional[float] = None,
         preferred_approach_angles: Optional[Sequence[float]] = None,
-    ) -> Tuple[float, float, float]:
-        """Select a collision-free standoff (x, y, yaw) facing (tx, ty) with line of sight."""
+        forbidden_zones: Optional[Sequence[Tuple[float, float, float]]] = None,
+    ) -> Optional[Tuple[float, float, float]]:
+        """Return a collision- and zone-free standoff `(x, y, yaw)`, or None if blocked."""
+        candidate_angles, _ = self._build_candidate_angles(
+            tx, ty, target_yaw, robot_x, robot_y, preferred_approach_angles
+        )
+        radii = self._build_radii(preferred_dist, max_standoff_dist)
+
+        for radius in radii:
+            for theta in candidate_angles:
+                cand_x = tx + radius * math.cos(theta)
+                cand_y = ty + radius * math.sin(theta)
+                if (
+                    self.is_world_free(cand_x, cand_y, clearance_radius=clearance_radius)
+                    and self.has_line_of_sight(cand_x, cand_y, tx, ty)
+                    and self._is_clear_of_zones(cand_x, cand_y, forbidden_zones)
+                ):
+                    facing_yaw = math.atan2(ty - cand_y, tx - cand_x)
+                    return cand_x, cand_y, facing_yaw
+        return None
+
+    @staticmethod
+    def _build_candidate_angles(
+        tx: float,
+        ty: float,
+        target_yaw: float,
+        robot_x: Optional[float],
+        robot_y: Optional[float],
+        preferred_approach_angles: Optional[Sequence[float]],
+    ) -> Tuple[List[float], float]:
         approach_angle = (
             math.atan2(robot_y - ty, robot_x - tx)
             if robot_x is not None and robot_y is not None
@@ -174,11 +216,16 @@ class OccupancyMap:
                     for seen in candidate_angles
                 ):
                     candidate_angles.append(norm_ang)
-            fallback_angle = preferred_approach_angles[0]
-        else:
-            candidate_angles = [approach_angle + dtheta for dtheta in angle_offsets]
-            fallback_angle = approach_angle
+            return candidate_angles, preferred_approach_angles[0]
 
+        candidate_angles = [approach_angle + dtheta for dtheta in angle_offsets]
+        return candidate_angles, approach_angle
+
+    @staticmethod
+    def _build_radii(
+        preferred_dist: float,
+        max_standoff_dist: Optional[float],
+    ) -> List[float]:
         radii = [
             preferred_dist,
             preferred_dist + 0.25,
@@ -191,18 +238,39 @@ class OccupancyMap:
             radii = [r for r in radii if r <= max_standoff_dist + 1e-6]
             if not radii:
                 radii = [min(preferred_dist, max_standoff_dist)]
+        return radii
 
-        for radius in radii:
-            for theta in candidate_angles:
-                cand_x = tx + radius * math.cos(theta)
-                cand_y = ty + radius * math.sin(theta)
-                if self.is_world_free(
-                    cand_x, cand_y, clearance_radius=clearance_radius
-                ) and self.has_line_of_sight(cand_x, cand_y, tx, ty):
-                    facing_yaw = math.atan2(ty - cand_y, tx - cand_x)
-                    return cand_x, cand_y, facing_yaw
+    def find_standoff_pose(
+        self,
+        tx: float,
+        ty: float,
+        target_yaw: float,
+        robot_x: Optional[float] = None,
+        robot_y: Optional[float] = None,
+        preferred_dist: float = 0.90,
+        clearance_radius: float = 0.36,
+        max_standoff_dist: Optional[float] = None,
+        preferred_approach_angles: Optional[Sequence[float]] = None,
+        forbidden_zones: Optional[Sequence[Tuple[float, float, float]]] = None,
+    ) -> Tuple[float, float, float]:
+        """Select a collision-free standoff (x, y, yaw) facing (tx, ty) with line of sight."""
+        found = self.find_standoff_pose_checked(
+            tx, ty, target_yaw,
+            robot_x=robot_x,
+            robot_y=robot_y,
+            preferred_dist=preferred_dist,
+            clearance_radius=clearance_radius,
+            max_standoff_dist=max_standoff_dist,
+            preferred_approach_angles=preferred_approach_angles,
+            forbidden_zones=forbidden_zones,
+        )
+        if found is not None:
+            return found
 
         # Fallback along primary approach direction if map bounds/radii fail.
+        _, fallback_angle = self._build_candidate_angles(
+            tx, ty, target_yaw, robot_x, robot_y, preferred_approach_angles
+        )
         fallback_dist = (
             min(preferred_dist, max_standoff_dist)
             if max_standoff_dist is not None

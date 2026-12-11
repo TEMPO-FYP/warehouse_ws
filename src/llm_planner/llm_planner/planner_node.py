@@ -94,6 +94,26 @@ class LLMPlannerNode(Node):
             goal_handle.abort()
             return result
 
+    @staticmethod
+    def _referenced_objects(result: MissionPlanResult) -> dict:
+        """Ground-truth weight/pose for every object referenced in the plan (for solver_node)."""
+        grounded = getattr(result, "grounded_scene", None)
+        metadata = getattr(grounded, "objects_metadata", None) or {}
+        subtasks = (result.plan or {}).get("subtasks", []) if isinstance(result.plan, dict) else []
+        objects = {}
+        for st in subtasks:
+            args = st.get("args", {}) or {}
+            for key in ("object", "location"):
+                name = args.get(key)
+                if name and name in metadata and name not in objects:
+                    meta = metadata[name]
+                    objects[name] = {
+                        "weight_kg": meta.get("weight_kg"),
+                        "pose": meta.get("pose"),
+                        "parent_location": meta.get("parent_location"),
+                    }
+        return objects
+
     def _publish_plan(self, result: MissionPlanResult):
         """Serialize and publish the plan result to '/mission/plan'."""
         payload = {
@@ -102,6 +122,7 @@ class LLMPlannerNode(Node):
             "axes": result.axes,
             "taxonomy_cot": result.taxonomy_cot,
             "fleet": result.fleet,
+            "objects": self._referenced_objects(result),
             "plan": result.plan,
             "errors": result.errors,
             "attempts": {

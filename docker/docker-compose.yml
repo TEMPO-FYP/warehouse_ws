@@ -8,8 +8,14 @@ services:
     environment:
       - DISPLAY
       - XAUTHORITY=/tmp/.Xauthority
+      # CycloneDDS on loopback for all ROS processes (see cyclonedds.xml)
+      - RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
+      - CYCLONEDDS_URI=file:///root/cyclonedds.xml
+      # Keep ROS discovery on this machine (do not set ROS_STATIC_PEERS for local sim)
+      - ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
     volumes:
       - ../src:/root/warehouse_ws/src
+      - ./cyclonedds.xml:/root/cyclonedds.xml:ro
       - $HOME/ros2_shared:/root/shared/ros2
       - $HOME/.Xauthority:/tmp/.Xauthority
       - /tmp/.X11-unix:/tmp/.X11-unix:rw

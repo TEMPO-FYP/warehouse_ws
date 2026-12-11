@@ -86,15 +86,72 @@ class TestSolverNode(unittest.TestCase):
         assert payload['id'] == 'plan_001'
         assert payload['itax_subclass'] == 'ND[ST-SR-IA]'
         assert payload['output']['status'] == 'ok'
-        assert payload['output']['solver_method'] == 'naive_chain_allocation'
+        assert payload['output']['solver_method'] == 'hungarian_lsap'
 
         subtasks = payload['output']['subtasks']
         assert len(subtasks) == 3
-        # T1 and T2 are in Chain 1 -> mobile_robot_1
-        assert subtasks[0]['robot'] == 'mobile_robot_1'
-        assert subtasks[1]['robot'] == 'mobile_robot_1'
-        # T3 is in Chain 2 -> mobile_robot_2
-        assert subtasks[2]['robot'] == 'mobile_robot_2'
+        # T1 and T2 form one chain -> same robot; T3 is a separate chain -> other robot
+        assert subtasks[0]['robot'] == subtasks[1]['robot']
+        assert subtasks[2]['robot'] != subtasks[0]['robot']
+        assert {t['robot'] for t in subtasks} == {'mobile_robot_1', 'mobile_robot_2'}
+        assert len(payload['output']['assignment']) == 2
+        assert payload['output']['cost_matrix']['cols'] == ['mobile_robot_1', 'mobile_robot_2']
+
+    def _publish(self, plan_input):
+        msg = String()
+        msg.data = json.dumps(plan_input)
+        self.node.on_plan_received(msg)
+        self.node.pub_assigned_plan.publish.assert_called_once()
+        return json.loads(self.node.pub_assigned_plan.publish.call_args[0][0].data)
+
+    def test_unrouted_subclass_falls_back_to_naive(self):
+        payload = self._publish({
+            'status': 'ok',
+            'itax_subclass': 'ID[ST-SR-TA]',
+            'fleet': {'r1': {}, 'r2': {}},
+            'plan': {'plan_id': 'p2', 'subtasks': [
+                {'id': 'T1', 'required_skills': ['navigate_to'],
+                 'args': {'location': 'a'}, 'dependencies': []},
+            ]},
+        })
+        assert payload['output']['status'] == 'ok'
+        assert payload['output']['solver_method'] == 'naive_chain_allocation'
+        assert payload['output']['subtasks'][0]['robot'] == 'r1'
+
+    def test_hungarian_infeasible_is_reported(self):
+        payload = self._publish({
+            'status': 'ok',
+            'itax_subclass': 'ND[ST-SR-IA]',
+            'fleet': {
+                'b2_cargo_1': {'skills': ['navigate_to'],
+                               'specs': {'payload_capacity_kg': 15.0, 'speed_m_s': 0.35}},
+            },
+            'plan': {'plan_id': 'p3', 'subtasks': [
+                {'id': 'T1', 'required_skills': ['pick'],
+                 'args': {'object': 'small_box_000_1'}, 'dependencies': []},
+            ]},
+        })
+        assert payload['output']['status'] == 'infeasible'
+        assert payload['output']['subtasks'] == []
+        assert 'lacks skill' in payload['output']['reason']
+
+    def test_objects_metadata_enforces_payload(self):
+        light = {'skills': ['navigate_to', 'pick', 'place'],
+                 'specs': {'payload_capacity_kg': 5.0, 'speed_m_s': 1.0}}
+        strong = {'skills': ['navigate_to', 'pick', 'place'],
+                  'specs': {'payload_capacity_kg': 10.0, 'speed_m_s': 1.0}}
+        payload = self._publish({
+            'status': 'ok',
+            'itax_subclass': 'ND[ST-SR-IA]',
+            'fleet': {'light_1': light, 'strong_1': strong},
+            'objects': {'crate': {'weight_kg': 8.0, 'pose': {'x': 0.0, 'y': 0.0}}},
+            'plan': {'plan_id': 'p4', 'subtasks': [
+                {'id': 'T1', 'required_skills': ['pick'],
+                 'args': {'object': 'crate'}, 'dependencies': []},
+            ]},
+        })
+        assert payload['output']['status'] == 'ok'
+        assert payload['output']['subtasks'][0]['robot'] == 'strong_1'
 
     def test_on_plan_received_non_ok_status(self):
         plan_input = {

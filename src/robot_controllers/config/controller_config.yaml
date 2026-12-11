@@ -7,11 +7,17 @@ world:
     Picking_Shelves: 0.686
     test_pedestal: 0.700
     Pallet_Standard: 0.145
+    conveyor_belt: 0.505
+    robot_base: 0.600
   fixture_dims:
     Packing_Station: [0.838, 2.108, 0.914]
     Picking_Shelves: [0.902, 0.444, 0.686]
     test_pedestal: [0.180, 0.180, 0.700]
     Pallet_Standard: [1.200, 1.000, 0.145]
+    conveyor_belt: [5.000, 0.505, 0.505]
+    robot_base: [1.000, 1.000, 0.600]
+  fixture_drop_dims:
+    conveyor_belt: [4.800, 0.140]
 
 robot_profiles:
   b1z1:
