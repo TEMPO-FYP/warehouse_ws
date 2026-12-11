@@ -21,7 +21,7 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, GroupAction, IncludeLaunchDescription, OpaqueFunction
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
-from launch_ros.actions import PushRosNamespace
+from launch_ros.actions import Node, PushRosNamespace
 from nav2_common.launch import RewrittenYaml
 
 
@@ -30,20 +30,63 @@ def _resolve_namespace(raw_ns: str) -> str:
     return clean or 'a200_0001'
 
 
+# Obstacle heights are compared in the costmap's global frame (odom / map), and
+# odometry is 3D: on the mezzanine (floor z = 5.08 m) scan points sit at z ~ 5.5 m.
+# Cover the ground floor, the ramp and the mezzanine.
+MAX_OBSTACLE_HEIGHT = '7.0'
+
+
+def _scan_layer_rewrites(prefix: str, filtered_topic: str, raw_topic: str) -> dict:
+    """
+    Mark obstacles from the ground-filtered scan; clear free space with the raw scan.
+
+    scan_ground_filter drops returns that hit the floor/ramp/mezzanine surface (the
+    slope ahead of the ramp foot would otherwise be marked as a wall). The raw scan
+    is kept as a clearing-only source so free space along those rays is still cleared.
+    """
+    rewrites = {
+        f'{prefix}.max_obstacle_height': MAX_OBSTACLE_HEIGHT,
+        f'{prefix}.observation_sources': 'scan scan_clear',
+        f'{prefix}.scan.topic': filtered_topic,
+        f'{prefix}.scan.max_obstacle_height': MAX_OBSTACLE_HEIGHT,
+    }
+    clear = {
+        'topic': raw_topic,
+        'data_type': 'LaserScan',
+        'marking': 'false',
+        'clearing': 'true',
+        'max_obstacle_height': MAX_OBSTACLE_HEIGHT,
+        'raytrace_max_range': '3.0',
+        'raytrace_min_range': '0.0',
+        'obstacle_max_range': '2.5',
+        'obstacle_min_range': '0.0',
+    }
+    rewrites.update({f'{prefix}.scan_clear.{k}': v for k, v in clear.items()})
+    return rewrites
+
+
 def _build_nav2(context, pkg_nav2_bringup: str, pkg_clearpath_nav2: str):
     ns = _resolve_namespace(LaunchConfiguration('namespace').perform(context))
     use_sim_time = LaunchConfiguration('use_sim_time').perform(context).strip()
     max_speed = LaunchConfiguration('max_speed').perform(context).strip()
 
     scan_topic = f'/{ns}/sensors/lidar2d_0/scan'
+    filtered_scan_topic = f'/{ns}/sensors/lidar2d_0/scan_filtered'
     odom_topic = f'/{ns}/ground_truth/odom'
 
+    local_voxel = 'local_costmap.local_costmap.ros__parameters.voxel_layer'
+    global_obstacle = 'global_costmap.global_costmap.ros__parameters.obstacle_layer'
     nav2_params = RewrittenYaml(
         source_file=os.path.join(pkg_clearpath_nav2, 'config', 'a200', 'nav2.yaml'),
         param_rewrites={
-            'local_costmap.local_costmap.ros__parameters.voxel_layer.scan.topic': scan_topic,
-            'global_costmap.global_costmap.ros__parameters.obstacle_layer.scan.topic': scan_topic,
-            'collision_monitor.ros__parameters.scan.topic': scan_topic,
+            **_scan_layer_rewrites(local_voxel, filtered_scan_topic, scan_topic),
+            **_scan_layer_rewrites(global_obstacle, filtered_scan_topic, scan_topic),
+            # Default 16 x 0.05 m voxels only cover z < 0.8 m in the odom frame, which the
+            # lidar leaves a few metres up the ramp. 16 x 0.5 m covers 0..8 m.
+            f'{local_voxel}.z_resolution': '0.5',
+            f'{local_voxel}.z_voxels': '16',
+            # Collision monitor filters heights in base_link, so only the topic changes.
+            'collision_monitor.ros__parameters.scan.topic': filtered_scan_topic,
             'controller_server.ros__parameters.FollowPath.motion_model': 'DiffDrive',
             'controller_server.ros__parameters.FollowPath.TwirlingCritic.enabled': 'false',
             'controller_server.ros__parameters.FollowPath.vx_max': max_speed,
@@ -62,6 +105,19 @@ def _build_nav2(context, pkg_nav2_bringup: str, pkg_clearpath_nav2: str):
 
     navigation = GroupAction([
         PushRosNamespace(ns),
+        Node(
+            package='warehouse_sim',
+            executable='scan_ground_filter',
+            name='scan_ground_filter',
+            output='screen',
+            parameters=[{
+                'use_sim_time': use_sim_time.lower() == 'true',
+                'scan_in': scan_topic,
+                'scan_out': filtered_scan_topic,
+                'target_frame': 'map',
+            }],
+            remappings=[('/tf', 'tf'), ('/tf_static', 'tf_static')],
+        ),
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(
                 os.path.join(pkg_nav2_bringup, 'launch', 'navigation_launch.py')

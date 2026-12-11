@@ -5,7 +5,13 @@
       "weight_kg": null,
       "role": "static_infrastructure",
       "category": "building",
-      "description": "Warehouse building shell: walls, offices, mezzanine, stairs, pillars, loading dock and shipping container"
+      "description": "Warehouse building shell: walls, offices, mezzanine, pillars, loading dock and shipping container"
+    },
+    "mezzanine_ramp": {
+      "weight_kg": null,
+      "role": "static_infrastructure",
+      "category": "building",
+      "description": "12-degree drivable ramp from the ground floor up to the mezzanine along its east edge, with side walls and a flat top landing"
     },
     "ground_plane": {
       "weight_kg": null,

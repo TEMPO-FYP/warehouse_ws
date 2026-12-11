@@ -8,10 +8,15 @@ objects, zones, aisles, robots) and ground-truth object weights, sourced from:
 2. ``llm_planner/knowledge_base/warehouse_scene_graph.json``.
 3. Live robot poses from ``/world/<world>/pose/info`` (set by ``solver_node``),
    falling back to the default spawn poses of the TEMPO bringup launch files.
+
+Entity heights decide which floor (ground / mezzanine) each entity is on, using
+``warehouse_sim``'s navigation layers; travel between floors is routed via the
+ramp. Without them, travel is the straight-line distance.
 """
 
 import json
 import logging
+import math
 import os
 from typing import Any, Dict, Iterable, Optional, Tuple
 
@@ -101,6 +106,27 @@ def load_gazebo_model_names(config_path: Optional[str]) -> Dict[str, str]:
     return mapping
 
 
+def load_nav_layers() -> Optional[Any]:
+    """Load warehouse_sim's drivable-level model, or None if it is unavailable."""
+    try:
+        from warehouse_sim.nav_layers import NavLayers
+        return NavLayers.load_default()
+    except Exception as exc:
+        logger.warning(f'Navigation layers unavailable ({exc}); using straight-line travel.')
+        return None
+
+
+def _pose_z(pose: Any) -> Optional[float]:
+    try:
+        if isinstance(pose, dict) and 'z' in pose:
+            return float(pose['z'])
+        if isinstance(pose, (list, tuple)) and len(pose) >= 3:
+            return float(pose[2])
+    except (TypeError, ValueError):
+        pass
+    return None
+
+
 def _pose_xy(pose: Any) -> Optional[Point]:
     if isinstance(pose, dict) and 'x' in pose and 'y' in pose:
         try:
@@ -118,16 +144,20 @@ def _pose_xy(pose: Any) -> Optional[Point]:
 class WorldModel:
     """Entity positions, object weights, and robot start positions."""
 
-    def __init__(self):
+    def __init__(self, layers: Optional[Any] = None):
         self.positions: Dict[str, Point] = {}
+        self.heights: Dict[str, float] = {}
         self.weights: Dict[str, float] = {}
         self.robot_positions: Dict[str, Point] = {}
+        self.layers = layers  # warehouse_sim.nav_layers.NavLayers or None
 
     # ------------------------------------------------------------------ loading
     @classmethod
-    def from_scene_graph_file(cls, path: Optional[str]) -> 'WorldModel':
+    def from_scene_graph_file(
+        cls, path: Optional[str], layers: Optional[Any] = None,
+    ) -> 'WorldModel':
         """Build a world model from a scene graph JSON file (empty if path is None)."""
-        model = cls()
+        model = cls(layers)
         if not path:
             logger.warning('Scene graph not found; solver costs will ignore travel distance.')
             return model
@@ -165,15 +195,21 @@ class WorldModel:
             xy = _pose_xy(meta.get('pose'))
             if xy is not None:
                 self.positions[oid] = xy
+                z = _pose_z(meta.get('pose'))
+                if z is not None:
+                    self.heights[oid] = z
 
-    def set_robot_position(self, robot_id: str, xy: Point) -> None:
-        """Set the current (planar) position of a robot instance."""
+    def set_robot_position(self, robot_id: str, xy: Point, z: Optional[float] = None) -> None:
+        """Set the current position of a robot instance (z, if given, selects its floor)."""
         self.robot_positions[robot_id] = (float(xy[0]), float(xy[1]))
+        if z is not None:
+            self.heights[robot_id] = float(z)
 
     def copy(self) -> 'WorldModel':
         """Shallow copy safe for per-mission overlays."""
-        clone = WorldModel()
+        clone = WorldModel(self.layers)
         clone.positions = dict(self.positions)
+        clone.heights = dict(self.heights)
         clone.weights = dict(self.weights)
         clone.robot_positions = dict(self.robot_positions)
         return clone
@@ -186,6 +222,19 @@ class WorldModel:
         if entity in self.robot_positions:
             return self.robot_positions[entity]
         return self.positions.get(entity)
+
+    def level_of(self, entity: Optional[str]) -> str:
+        """Name of the floor an entity is on ('ground' when unknown)."""
+        xy = self.position_of(entity)
+        if self.layers is None or xy is None or entity is None:
+            return 'ground'
+        return self.layers.level_for_point(xy[0], xy[1], self.heights.get(entity, 0.0))
+
+    def travel_distance(self, a: Point, a_level: str, b: Point, b_level: str) -> float:
+        """Driving distance between two points on (possibly different) floors."""
+        if self.layers is None:
+            return math.hypot(a[0] - b[0], a[1] - b[1])
+        return float(self.layers.travel_distance(a, a_level, b, b_level))
 
     def weight_of(self, obj: Optional[str]) -> Optional[float]:
         """Return the ground-truth object weight in kg, if known."""
@@ -206,6 +255,9 @@ class WorldModel:
         xy = _pose_xy(raw)
         if entity_id and xy is not None:
             self.positions.setdefault(entity_id, xy)
+            z = _pose_z(raw)
+            if z is not None:
+                self.heights.setdefault(entity_id, z)
 
     def _add_entity(self, entity: Dict[str, Any]) -> None:
         eid = entity.get('id')

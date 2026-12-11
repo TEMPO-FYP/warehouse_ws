@@ -16,6 +16,7 @@ from solver_node.naive_solver import allocate_subtasks
 from solver_node.world_model import (
     DEFAULT_ROBOT_START_POSES,
     load_gazebo_model_names,
+    load_nav_layers,
     resolve_controller_config_path,
     resolve_scene_graph_path,
     WorldModel,
@@ -75,7 +76,7 @@ class SolverNode(Node):
         )
 
         scene_graph_path = resolve_scene_graph_path(str(p('scene_graph_path').value))
-        self.base_world = WorldModel.from_scene_graph_file(scene_graph_path)
+        self.base_world = WorldModel.from_scene_graph_file(scene_graph_path, load_nav_layers())
         self._world_lock = threading.Lock()
         self._start_poses = self._parse_start_poses(str(p('robot_start_poses_json').value))
         for robot_id, xy in self._start_poses.items():
@@ -142,7 +143,7 @@ class SolverNode(Node):
                     robot_id = self._gz_model_to_robot.get(name[: -len('::base_link')])
                 if robot_id is not None:
                     tr = tf.transform.translation
-                    self.base_world.set_robot_position(robot_id, (tr.x, tr.y))
+                    self.base_world.set_robot_position(robot_id, (tr.x, tr.y), tr.z)
 
     def _mission_world(self, payload: Dict[str, Any]) -> WorldModel:
         with self._world_lock:

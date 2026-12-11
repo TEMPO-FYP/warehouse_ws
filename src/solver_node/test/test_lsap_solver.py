@@ -244,3 +244,40 @@ def test_real_scene_graph_mission():
     assert robots['A2'] == 'husky_ur5e_1'   # spawns at (0, -3), near pedestal 4
     assert robots['B2'] == 'b1z1_1'         # spawns at (0, 16), near pedestal 8
     assert math.isfinite(out.total_cost)
+
+
+def _mezzanine_world(layers):
+    """Two pedestals on the mezzanine; one robot below it, one on it."""
+    w = WorldModel(layers)
+    w.positions.update({'ped_a': (-24.0, 20.0), 'ped_b': (-16.5, 16.0), 'box': (-24.0, 20.0)})
+    w.heights.update({'ped_a': 5.43, 'ped_b': 5.43, 'box': 5.81})
+    w.weights['box'] = 0.1
+    w.set_robot_position('husky_ur5e_1', (-24.0, 18.0), 0.13)   # ground, under the mezzanine
+    w.set_robot_position('b1z1_1', (-28.0, 26.0), 5.5)          # on the mezzanine
+    return w
+
+
+def test_cross_level_travel_goes_via_the_ramp():
+    from solver_node.world_model import load_nav_layers
+    layers = load_nav_layers()
+    if layers is None:
+        pytest.skip('warehouse_sim navigation layers not installed')
+    fleet = {r: FLEET[r] for r in ('b1z1_1', 'husky_ur5e_1')}
+    subtasks = _delivery_chain('M', 'ped_a', 'box', 'ped_b')
+
+    world = _mezzanine_world(layers)
+    assert world.level_of('husky_ur5e_1') == 'ground'
+    assert world.level_of('b1z1_1') == 'mezzanine'
+    assert world.level_of('ped_a') == 'mezzanine'
+    out = solve_nd_st_sr_ia(subtasks, fleet, world)
+    assert out.status == 'ok'
+    assert {t['robot'] for t in out.subtasks} == {'b1z1_1'}
+    husky_cost = out.cost_matrix[0][out.robots.index('husky_ur5e_1')]
+    ramp = layers.ramps[0]
+    min_detour = math.dist((-24.0, 18.0), ramp.foot_point) + ramp.length_m
+    assert husky_cost > min_detour  # speed 1 m/s: seconds >= metres
+
+    # Without the layers model the 2 m straight line wins (legacy behaviour).
+    flat = _mezzanine_world(None)
+    out_flat = solve_nd_st_sr_ia(subtasks, fleet, flat)
+    assert {t['robot'] for t in out_flat.subtasks} == {'husky_ur5e_1'}

@@ -231,6 +231,7 @@ fi
 
 # Inject OdometryPublisher, deduplicate GazeboSimROS2ControlPlugin, and add DynamicAttachSystem
 python3 - "${SDF_FILE}" "${NAMESPACE}" "${HAS_MANIPULATORS}" <<'PYEOF'
+import os
 import sys
 import xml.etree.ElementTree as ET
 
@@ -242,6 +243,24 @@ if model is None:
     raise RuntimeError(f'No <model> element found in {sdf_path}')
 
 changed = False
+
+# Wheel slip: the A200 default slip compliances (1.0) make each wheel slip in proportion to its
+# speed and traction load. On the 12 degree mezzanine ramp the robot only achieved ~47% of the
+# commanded speed (0.5 -> 0.23 m/s) and, at the crest where Nav2 commands ~0.1 m/s, the wheels
+# just spun and the robot stalled. With 0.05 it holds the commanded speed on the slope
+# (0.5 -> ~0.54 m/s up, ~0.63 m/s down) and still turns normally. Override per run with
+# HUSKY_SLIP_COMPLIANCE_LATERAL / HUSKY_SLIP_COMPLIANCE_LONGITUDINAL (empty = keep the A200 value).
+for tag, env, default in (
+    ('slip_compliance_longitudinal', 'HUSKY_SLIP_COMPLIANCE_LONGITUDINAL', '0.05'),
+    ('slip_compliance_lateral', 'HUSKY_SLIP_COMPLIANCE_LATERAL', '0.05'),
+):
+    value = os.environ.get(env, default)
+    if not value:
+        continue
+    for el in root.iter(tag):
+        if (el.text or '').strip() != value:
+            el.text = value
+            changed = True
 
 # Deduplicate bare GazeboSimROS2ControlPlugin elements (Clearpath universal_robots.urdf.xacro
 # emits a second bare plugin without <parameters> alongside a200.urdf.xacro's parameterized one).

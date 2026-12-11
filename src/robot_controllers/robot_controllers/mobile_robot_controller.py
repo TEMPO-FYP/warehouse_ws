@@ -58,6 +58,7 @@ from sensor_msgs.msg import JointState
 from std_msgs.msg import String
 from tf2_msgs.msg import TFMessage
 import tf2_ros
+from warehouse_sim.nav_layers import NavLayers
 import yaml
 
 
@@ -221,6 +222,13 @@ class MobileRobotController(Node):
             k: (float(v[0]), float(v[1]))
             for k, v in world_cfg.get('fixture_drop_dims', {}).items()
         }
+        # Drivable levels (ground, mezzanine): fixture_surface_z / fixture_dims heights are
+        # measured from the floor the fixture stands on, not from z = 0.
+        try:
+            self._nav_layers: Optional[NavLayers] = NavLayers.load_default()
+        except Exception as exc:
+            self.get_logger().warn(f'[init] Could not load navigation layers: {exc}')
+            self._nav_layers = None
         self._occ_map = self._load_occupancy_map(
             str(world_cfg.get('map_package', 'warehouse_sim')),
             str(world_cfg.get('map_yaml_relpath', 'maps/warehouse_map.yaml')),
@@ -1304,11 +1312,17 @@ class MobileRobotController(Node):
         rx, ry, rz, rquat = robot_pose
         return transform_world_to_base(wx, wy, wz, (rx, ry, rz), rquat)
 
-    def _infer_surface_z(self, location_name: str, default_z: float) -> float:
+    def _floor_z(self, x: float, y: float, z: float) -> float:
+        """Height of the floor (ground or mezzanine) that an entity at (x, y, z) stands on."""
+        if self._nav_layers is None:
+            return 0.0
+        return self._nav_layers.floor_z_for_point(x, y, z)
+
+    def _infer_surface_z(self, location_name: str, fixture_pose: PoseEntry) -> float:
         for prefix, surf_z in self._fixture_surface_z.items():
             if location_name.startswith(prefix):
-                return surf_z
-        return default_z + 0.12
+                return self._floor_z(*fixture_pose[:3]) + surf_z
+        return fixture_pose[2] + 0.12
 
     def _find_cargo_robot_profile(self, location: str) -> Optional[RobotProfile]:
         """Return matching nav-only RobotProfile if `location` refers to a cargo robot."""
@@ -1338,7 +1352,7 @@ class MobileRobotController(Node):
         return (
             fallback_pose[0],
             fallback_pose[1],
-            self._infer_surface_z(location, fallback_pose[2]),
+            self._infer_surface_z(location, fallback_pose),
             False,
         )
 
@@ -1599,7 +1613,7 @@ class MobileRobotController(Node):
             return []
 
         scene_id = f'fixture_{best_name}'
-        center_z = 0.5 * best_dims[2]
+        center_z = self._floor_z(*best_pose[:3]) + 0.5 * best_dims[2]
         if self._scene_managers[robot].add_box(
             scene_id,
             best_dims,
