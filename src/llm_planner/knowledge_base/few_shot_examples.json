@@ -9,58 +9,104 @@
           {
             "id": "T1",
             "description": "Navigate to shelf A.",
-            "required_skills": ["navigate_to"],
-            "args": { "location": "shelf_A" },
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "shelf_A"
+            },
             "dependencies": []
           },
           {
             "id": "T2",
             "description": "Pick up the box at shelf A.",
-            "required_skills": ["pick"],
-            "args": { "object": "box_shelf_A" },
-            "dependencies": ["T1"]
+            "required_skills": [
+              "pick"
+            ],
+            "args": {
+              "object": "box_shelf_A"
+            },
+            "dependencies": [
+              "T1"
+            ]
           },
           {
             "id": "T3",
             "description": "Navigate to origin with the box from shelf A.",
-            "required_skills": ["navigate_to"],
-            "args": { "location": "origin" },
-            "dependencies": ["T2"]
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "origin"
+            },
+            "dependencies": [
+              "T2"
+            ]
           },
           {
             "id": "T4",
             "description": "Place the box at origin.",
-            "required_skills": ["place"],
-            "args": { "object": "box_shelf_A", "location": "origin" },
-            "dependencies": ["T3"]
+            "required_skills": [
+              "place"
+            ],
+            "args": {
+              "object": "box_shelf_A",
+              "location": "origin"
+            },
+            "dependencies": [
+              "T3"
+            ]
           },
           {
             "id": "T5",
             "description": "Navigate to shelf B.",
-            "required_skills": ["navigate_to"],
-            "args": { "location": "shelf_B" },
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "shelf_B"
+            },
             "dependencies": []
           },
           {
             "id": "T6",
             "description": "Pick up the box at shelf B.",
-            "required_skills": ["pick"],
-            "args": { "object": "box_shelf_B" },
-            "dependencies": ["T5"]
+            "required_skills": [
+              "pick"
+            ],
+            "args": {
+              "object": "box_shelf_B"
+            },
+            "dependencies": [
+              "T5"
+            ]
           },
           {
             "id": "T7",
             "description": "Navigate to origin with the box from shelf B.",
-            "required_skills": ["navigate_to"],
-            "args": { "location": "origin" },
-            "dependencies": ["T6"]
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "origin"
+            },
+            "dependencies": [
+              "T6"
+            ]
           },
           {
             "id": "T8",
             "description": "Place the box at origin.",
-            "required_skills": ["place"],
-            "args": { "object": "box_shelf_B", "location": "origin" },
-            "dependencies": ["T7"]
+            "required_skills": [
+              "place"
+            ],
+            "args": {
+              "object": "box_shelf_B",
+              "location": "origin"
+            },
+            "dependencies": [
+              "T7"
+            ]
           }
         ]
       }
@@ -74,86 +120,155 @@
           {
             "id": "T1",
             "description": "Navigate to shelf A.",
-            "required_skills": ["navigate_to"],
-            "args": { "location": "shelf_A" },
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "shelf_A"
+            },
             "dependencies": []
           },
           {
             "id": "T2",
             "description": "Pick up the box at shelf A.",
-            "required_skills": ["pick"],
-            "args": { "object": "box_shelf_A" },
-            "dependencies": ["T1"]
+            "required_skills": [
+              "pick"
+            ],
+            "args": {
+              "object": "box_shelf_A"
+            },
+            "dependencies": [
+              "T1"
+            ]
           },
           {
             "id": "T3",
             "description": "Navigate to origin with the box from shelf A.",
-            "required_skills": ["navigate_to"],
-            "args": { "location": "origin" },
-            "dependencies": ["T2"]
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "origin"
+            },
+            "dependencies": [
+              "T2"
+            ]
           },
           {
             "id": "T4",
             "description": "Place the box at origin.",
-            "required_skills": ["place"],
-            "args": { "object": "box_shelf_A", "location": "origin" },
-            "dependencies": ["T3"]
+            "required_skills": [
+              "place"
+            ],
+            "args": {
+              "object": "box_shelf_A",
+              "location": "origin"
+            },
+            "dependencies": [
+              "T3"
+            ]
           },
           {
             "id": "T5",
             "description": "Navigate to shelf B.",
-            "required_skills": ["navigate_to"],
-            "args": { "location": "shelf_B" },
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "shelf_B"
+            },
             "dependencies": []
           },
           {
             "id": "T6",
             "description": "Pick up the box at shelf B.",
-            "required_skills": ["pick"],
-            "args": { "object": "box_shelf_B" },
-            "dependencies": ["T5"]
+            "required_skills": [
+              "pick"
+            ],
+            "args": {
+              "object": "box_shelf_B"
+            },
+            "dependencies": [
+              "T5"
+            ]
           },
           {
             "id": "T7",
             "description": "Navigate to origin with the box from shelf B.",
-            "required_skills": ["navigate_to"],
-            "args": { "location": "origin" },
-            "dependencies": ["T6"]
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "origin"
+            },
+            "dependencies": [
+              "T6"
+            ]
           },
           {
             "id": "T8",
             "description": "Place the box at origin.",
-            "required_skills": ["place"],
-            "args": { "object": "box_shelf_B", "location": "origin" },
-            "dependencies": ["T7"]
+            "required_skills": [
+              "place"
+            ],
+            "args": {
+              "object": "box_shelf_B",
+              "location": "origin"
+            },
+            "dependencies": [
+              "T7"
+            ]
           },
           {
             "id": "T9",
             "description": "Navigate to shelf C.",
-            "required_skills": ["navigate_to"],
-            "args": { "location": "shelf_C" },
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "shelf_C"
+            },
             "dependencies": []
           },
           {
             "id": "T10",
             "description": "Pick up the box at shelf C.",
-            "required_skills": ["pick"],
-            "args": { "object": "box_shelf_C" },
-            "dependencies": ["T9"]
+            "required_skills": [
+              "pick"
+            ],
+            "args": {
+              "object": "box_shelf_C"
+            },
+            "dependencies": [
+              "T9"
+            ]
           },
           {
             "id": "T11",
             "description": "Navigate to origin with the box from shelf C.",
-            "required_skills": ["navigate_to"],
-            "args": { "location": "origin" },
-            "dependencies": ["T10"]
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "origin"
+            },
+            "dependencies": [
+              "T10"
+            ]
           },
           {
             "id": "T12",
             "description": "Place the box at origin.",
-            "required_skills": ["place"],
-            "args": { "object": "box_shelf_C", "location": "origin" },
-            "dependencies": ["T11"]
+            "required_skills": [
+              "place"
+            ],
+            "args": {
+              "object": "box_shelf_C",
+              "location": "origin"
+            },
+            "dependencies": [
+              "T11"
+            ]
           }
         ]
       }
@@ -167,51 +282,93 @@
           {
             "id": "T1",
             "description": "Navigate to shelf A.",
-            "required_skills": ["navigate_to"],
-            "args": { "location": "shelf_A" },
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "shelf_A"
+            },
             "dependencies": []
           },
           {
             "id": "T2",
             "description": "Pick up the box at shelf A.",
-            "required_skills": ["pick"],
-            "args": { "object": "box_shelf_A" },
-            "dependencies": ["T1"]
+            "required_skills": [
+              "pick"
+            ],
+            "args": {
+              "object": "box_shelf_A"
+            },
+            "dependencies": [
+              "T1"
+            ]
           },
           {
             "id": "T3",
             "description": "Navigate to shelf B.",
-            "required_skills": ["navigate_to"],
-            "args": { "location": "shelf_B" },
-            "dependencies": ["T2"]
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "shelf_B"
+            },
+            "dependencies": [
+              "T2"
+            ]
           },
           {
             "id": "T4",
             "description": "Pick up the box at shelf B.",
-            "required_skills": ["pick"],
-            "args": { "object": "box_shelf_B" },
-            "dependencies": ["T3"]
+            "required_skills": [
+              "pick"
+            ],
+            "args": {
+              "object": "box_shelf_B"
+            },
+            "dependencies": [
+              "T3"
+            ]
           },
           {
             "id": "T5",
             "description": "Navigate to origin with both collected boxes.",
-            "required_skills": ["navigate_to"],
-            "args": { "location": "origin" },
-            "dependencies": ["T4"]
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "origin"
+            },
+            "dependencies": [
+              "T4"
+            ]
           },
           {
             "id": "T6",
             "description": "Place the first box at origin.",
-            "required_skills": ["place"],
-            "args": { "object": "box_shelf_A", "location": "origin" },
-            "dependencies": ["T5"]
+            "required_skills": [
+              "place"
+            ],
+            "args": {
+              "object": "box_shelf_A",
+              "location": "origin"
+            },
+            "dependencies": [
+              "T5"
+            ]
           },
           {
             "id": "T7",
             "description": "Place the second box at origin.",
-            "required_skills": ["place"],
-            "args": { "object": "box_shelf_B", "location": "origin" },
-            "dependencies": ["T5"]
+            "required_skills": [
+              "place"
+            ],
+            "args": {
+              "object": "box_shelf_B",
+              "location": "origin"
+            },
+            "dependencies": [
+              "T5"
+            ]
           }
         ]
       }
@@ -225,58 +382,105 @@
           {
             "id": "T1",
             "description": "Navigate to shelf A.",
-            "required_skills": ["navigate_to"],
-            "args": { "location": "shelf_A" },
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "shelf_A"
+            },
             "dependencies": []
           },
           {
             "id": "T2",
             "description": "Pick up the red box.",
-            "required_skills": ["pick"],
-            "args": { "object": "red_box" },
-            "dependencies": ["T1"]
+            "required_skills": [
+              "pick"
+            ],
+            "args": {
+              "object": "red_box"
+            },
+            "dependencies": [
+              "T1"
+            ]
           },
           {
             "id": "T3",
             "description": "Navigate to origin with the red box.",
-            "required_skills": ["navigate_to"],
-            "args": { "location": "origin" },
-            "dependencies": ["T2"]
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "origin"
+            },
+            "dependencies": [
+              "T2"
+            ]
           },
           {
             "id": "T4",
             "description": "Place the red box at origin.",
-            "required_skills": ["place"],
-            "args": { "object": "red_box", "location": "origin" },
-            "dependencies": ["T3"]
+            "required_skills": [
+              "place"
+            ],
+            "args": {
+              "object": "red_box",
+              "location": "origin"
+            },
+            "dependencies": [
+              "T3"
+            ]
           },
           {
             "id": "T5",
             "description": "Navigate to shelf B.",
-            "required_skills": ["navigate_to"],
-            "args": { "location": "shelf_B" },
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "shelf_B"
+            },
             "dependencies": []
           },
           {
             "id": "T6",
             "description": "Pick up the blue box.",
-            "required_skills": ["pick"],
-            "args": { "object": "blue_box" },
-            "dependencies": ["T5"]
+            "required_skills": [
+              "pick"
+            ],
+            "args": {
+              "object": "blue_box"
+            },
+            "dependencies": [
+              "T5"
+            ]
           },
           {
             "id": "T7",
             "description": "Navigate to origin with the blue box.",
-            "required_skills": ["navigate_to"],
-            "args": { "location": "origin" },
-            "dependencies": ["T6"]
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "origin"
+            },
+            "dependencies": [
+              "T6"
+            ]
           },
           {
             "id": "T8",
             "description": "Place the blue box at origin after the red box is placed.",
-            "required_skills": ["place"],
-            "args": { "object": "blue_box", "location": "origin" },
-            "dependencies": ["T7", "T4"]
+            "required_skills": [
+              "place"
+            ],
+            "args": {
+              "object": "blue_box",
+              "location": "origin"
+            },
+            "dependencies": [
+              "T7",
+              "T4"
+            ]
           }
         ]
       }
@@ -290,86 +494,157 @@
           {
             "id": "T1",
             "description": "Navigate to shelf A.",
-            "required_skills": ["navigate_to"],
-            "args": { "location": "shelf_A" },
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "shelf_A"
+            },
             "dependencies": []
           },
           {
             "id": "T2",
             "description": "Pick up the first red box.",
-            "required_skills": ["pick"],
-            "args": { "object": "red_box_1" },
-            "dependencies": ["T1"]
+            "required_skills": [
+              "pick"
+            ],
+            "args": {
+              "object": "red_box_1"
+            },
+            "dependencies": [
+              "T1"
+            ]
           },
           {
             "id": "T3",
             "description": "Navigate to origin with the first red box.",
-            "required_skills": ["navigate_to"],
-            "args": { "location": "origin" },
-            "dependencies": ["T2"]
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "origin"
+            },
+            "dependencies": [
+              "T2"
+            ]
           },
           {
             "id": "T4",
             "description": "Place the first red box at origin.",
-            "required_skills": ["place"],
-            "args": { "object": "red_box_1", "location": "origin" },
-            "dependencies": ["T3"]
+            "required_skills": [
+              "place"
+            ],
+            "args": {
+              "object": "red_box_1",
+              "location": "origin"
+            },
+            "dependencies": [
+              "T3"
+            ]
           },
           {
             "id": "T5",
             "description": "Navigate to shelf B.",
-            "required_skills": ["navigate_to"],
-            "args": { "location": "shelf_B" },
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "shelf_B"
+            },
             "dependencies": []
           },
           {
             "id": "T6",
             "description": "Pick up the second red box.",
-            "required_skills": ["pick"],
-            "args": { "object": "red_box_2" },
-            "dependencies": ["T5"]
+            "required_skills": [
+              "pick"
+            ],
+            "args": {
+              "object": "red_box_2"
+            },
+            "dependencies": [
+              "T5"
+            ]
           },
           {
             "id": "T7",
             "description": "Navigate to origin with the second red box.",
-            "required_skills": ["navigate_to"],
-            "args": { "location": "origin" },
-            "dependencies": ["T6"]
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "origin"
+            },
+            "dependencies": [
+              "T6"
+            ]
           },
           {
             "id": "T8",
             "description": "Place the second red box at origin.",
-            "required_skills": ["place"],
-            "args": { "object": "red_box_2", "location": "origin" },
-            "dependencies": ["T7"]
+            "required_skills": [
+              "place"
+            ],
+            "args": {
+              "object": "red_box_2",
+              "location": "origin"
+            },
+            "dependencies": [
+              "T7"
+            ]
           },
           {
             "id": "T9",
             "description": "Navigate to shelf C.",
-            "required_skills": ["navigate_to"],
-            "args": { "location": "shelf_C" },
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "shelf_C"
+            },
             "dependencies": []
           },
           {
             "id": "T10",
             "description": "Pick up the blue box.",
-            "required_skills": ["pick"],
-            "args": { "object": "blue_box" },
-            "dependencies": ["T9"]
+            "required_skills": [
+              "pick"
+            ],
+            "args": {
+              "object": "blue_box"
+            },
+            "dependencies": [
+              "T9"
+            ]
           },
           {
             "id": "T11",
             "description": "Navigate to origin with the blue box.",
-            "required_skills": ["navigate_to"],
-            "args": { "location": "origin" },
-            "dependencies": ["T10"]
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "origin"
+            },
+            "dependencies": [
+              "T10"
+            ]
           },
           {
             "id": "T12",
             "description": "Place the blue box at origin after all red boxes are placed.",
-            "required_skills": ["place"],
-            "args": { "object": "blue_box", "location": "origin" },
-            "dependencies": ["T11", "T4", "T8"]
+            "required_skills": [
+              "place"
+            ],
+            "args": {
+              "object": "blue_box",
+              "location": "origin"
+            },
+            "dependencies": [
+              "T11",
+              "T4",
+              "T8"
+            ]
           }
         ]
       }
@@ -383,30 +658,53 @@
           {
             "id": "T1",
             "description": "Navigate to storage A.",
-            "required_skills": ["navigate_to"],
-            "args": { "location": "storage_A" },
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "storage_A"
+            },
             "dependencies": []
           },
           {
             "id": "T2",
             "description": "Pick up the heavy crate.",
-            "required_skills": ["pick"],
-            "args": { "object": "heavy_crate" },
-            "dependencies": ["T1"]
+            "required_skills": [
+              "pick"
+            ],
+            "args": {
+              "object": "heavy_crate"
+            },
+            "dependencies": [
+              "T1"
+            ]
           },
           {
             "id": "T3",
             "description": "Navigate to origin with the heavy crate.",
-            "required_skills": ["navigate_to"],
-            "args": { "location": "origin" },
-            "dependencies": ["T2"]
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "origin"
+            },
+            "dependencies": [
+              "T2"
+            ]
           },
           {
             "id": "T4",
             "description": "Place the heavy crate at origin.",
-            "required_skills": ["place"],
-            "args": { "object": "heavy_crate", "location": "origin" },
-            "dependencies": ["T3"]
+            "required_skills": [
+              "place"
+            ],
+            "args": {
+              "object": "heavy_crate",
+              "location": "origin"
+            },
+            "dependencies": [
+              "T3"
+            ]
           }
         ]
       }
@@ -420,58 +718,106 @@
           {
             "id": "T1",
             "description": "Navigate to storage A.",
-            "required_skills": ["navigate_to"],
-            "args": { "location": "storage_A" },
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "storage_A"
+            },
             "dependencies": []
           },
           {
             "id": "T2",
             "description": "Pick up the first heavy crate.",
-            "required_skills": ["pick"],
-            "args": { "object": "heavy_crate_1" },
-            "dependencies": ["T1"]
+            "required_skills": [
+              "pick"
+            ],
+            "args": {
+              "object": "heavy_crate_1"
+            },
+            "dependencies": [
+              "T1"
+            ]
           },
           {
             "id": "T3",
             "description": "Navigate to origin with the first heavy crate.",
-            "required_skills": ["navigate_to"],
-            "args": { "location": "origin" },
-            "dependencies": ["T2"]
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "origin"
+            },
+            "dependencies": [
+              "T2"
+            ]
           },
           {
             "id": "T4",
             "description": "Place the first heavy crate at origin.",
-            "required_skills": ["place"],
-            "args": { "object": "heavy_crate_1", "location": "origin" },
-            "dependencies": ["T3"]
+            "required_skills": [
+              "place"
+            ],
+            "args": {
+              "object": "heavy_crate_1",
+              "location": "origin"
+            },
+            "dependencies": [
+              "T3"
+            ]
           },
           {
             "id": "T5",
             "description": "Navigate to storage A.",
-            "required_skills": ["navigate_to"],
-            "args": { "location": "storage_A" },
-            "dependencies": ["T4"]
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "storage_A"
+            },
+            "dependencies": [
+              "T4"
+            ]
           },
           {
             "id": "T6",
             "description": "Pick up the second heavy crate.",
-            "required_skills": ["pick"],
-            "args": { "object": "heavy_crate_2" },
-            "dependencies": ["T5"]
+            "required_skills": [
+              "pick"
+            ],
+            "args": {
+              "object": "heavy_crate_2"
+            },
+            "dependencies": [
+              "T5"
+            ]
           },
           {
             "id": "T7",
             "description": "Navigate to origin with the second heavy crate.",
-            "required_skills": ["navigate_to"],
-            "args": { "location": "origin" },
-            "dependencies": ["T6"]
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "origin"
+            },
+            "dependencies": [
+              "T6"
+            ]
           },
           {
             "id": "T8",
             "description": "Place the second heavy crate at origin.",
-            "required_skills": ["place"],
-            "args": { "object": "heavy_crate_2", "location": "origin" },
-            "dependencies": ["T7"]
+            "required_skills": [
+              "place"
+            ],
+            "args": {
+              "object": "heavy_crate_2",
+              "location": "origin"
+            },
+            "dependencies": [
+              "T7"
+            ]
           }
         ]
       }
@@ -501,30 +847,53 @@
           {
             "id": "T1",
             "description": "Navigate to test_pedestal_4 in south_floor.",
-            "required_skills": ["navigate_to"],
-            "args": { "location": "test_pedestal_4" },
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "test_pedestal_4"
+            },
             "dependencies": []
           },
           {
             "id": "T2",
             "description": "Pick up test_block_4 from test_pedestal_4.",
-            "required_skills": ["pick"],
-            "args": { "object": "test_block_4" },
-            "dependencies": ["T1"]
+            "required_skills": [
+              "pick"
+            ],
+            "args": {
+              "object": "test_block_4"
+            },
+            "dependencies": [
+              "T1"
+            ]
           },
           {
             "id": "T3",
             "description": "Navigate to conveyor_belt.",
-            "required_skills": ["navigate_to"],
-            "args": { "location": "conveyor_belt" },
-            "dependencies": ["T2"]
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "conveyor_belt"
+            },
+            "dependencies": [
+              "T2"
+            ]
           },
           {
             "id": "T4",
             "description": "Place test_block_4 on conveyor_belt.",
-            "required_skills": ["place"],
-            "args": { "object": "test_block_4", "location": "conveyor_belt" },
-            "dependencies": ["T3"]
+            "required_skills": [
+              "place"
+            ],
+            "args": {
+              "object": "test_block_4",
+              "location": "conveyor_belt"
+            },
+            "dependencies": [
+              "T3"
+            ]
           }
         ]
       }
@@ -538,30 +907,53 @@
           {
             "id": "T1",
             "description": "Navigate to test_pedestal_1.",
-            "required_skills": ["navigate_to"],
-            "args": { "location": "test_pedestal_1" },
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "test_pedestal_1"
+            },
             "dependencies": []
           },
           {
             "id": "T2",
             "description": "Pick up test_block_1 from test_pedestal_1.",
-            "required_skills": ["pick"],
-            "args": { "object": "test_block_1" },
-            "dependencies": ["T1"]
+            "required_skills": [
+              "pick"
+            ],
+            "args": {
+              "object": "test_block_1"
+            },
+            "dependencies": [
+              "T1"
+            ]
           },
           {
             "id": "T3",
             "description": "Navigate to test_pedestal_5.",
-            "required_skills": ["navigate_to"],
-            "args": { "location": "test_pedestal_5" },
-            "dependencies": ["T2"]
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "test_pedestal_5"
+            },
+            "dependencies": [
+              "T2"
+            ]
           },
           {
             "id": "T4",
             "description": "Place test_block_1 on test_pedestal_5.",
-            "required_skills": ["place"],
-            "args": { "object": "test_block_1", "location": "test_pedestal_5" },
-            "dependencies": ["T3"]
+            "required_skills": [
+              "place"
+            ],
+            "args": {
+              "object": "test_block_1",
+              "location": "test_pedestal_5"
+            },
+            "dependencies": [
+              "T3"
+            ]
           }
         ]
       }
@@ -575,58 +967,104 @@
           {
             "id": "T1",
             "description": "Navigate to test_pedestal_2 in north_floor.",
-            "required_skills": ["navigate_to"],
-            "args": { "location": "test_pedestal_2" },
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "test_pedestal_2"
+            },
             "dependencies": []
           },
           {
             "id": "T2",
             "description": "Pick up test_block_2 from test_pedestal_2.",
-            "required_skills": ["pick"],
-            "args": { "object": "test_block_2" },
-            "dependencies": ["T1"]
+            "required_skills": [
+              "pick"
+            ],
+            "args": {
+              "object": "test_block_2"
+            },
+            "dependencies": [
+              "T1"
+            ]
           },
           {
             "id": "T3",
             "description": "Navigate to conveyor_belt.",
-            "required_skills": ["navigate_to"],
-            "args": { "location": "conveyor_belt" },
-            "dependencies": ["T2"]
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "conveyor_belt"
+            },
+            "dependencies": [
+              "T2"
+            ]
           },
           {
             "id": "T4",
             "description": "Place test_block_2 on conveyor_belt.",
-            "required_skills": ["place"],
-            "args": { "object": "test_block_2", "location": "conveyor_belt" },
-            "dependencies": ["T3"]
+            "required_skills": [
+              "place"
+            ],
+            "args": {
+              "object": "test_block_2",
+              "location": "conveyor_belt"
+            },
+            "dependencies": [
+              "T3"
+            ]
           },
           {
             "id": "T5",
             "description": "Navigate to test_pedestal_8 in north_floor.",
-            "required_skills": ["navigate_to"],
-            "args": { "location": "test_pedestal_8" },
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "test_pedestal_8"
+            },
             "dependencies": []
           },
           {
             "id": "T6",
             "description": "Pick up test_block_8 from test_pedestal_8.",
-            "required_skills": ["pick"],
-            "args": { "object": "test_block_8" },
-            "dependencies": ["T5"]
+            "required_skills": [
+              "pick"
+            ],
+            "args": {
+              "object": "test_block_8"
+            },
+            "dependencies": [
+              "T5"
+            ]
           },
           {
             "id": "T7",
             "description": "Navigate to conveyor_belt.",
-            "required_skills": ["navigate_to"],
-            "args": { "location": "conveyor_belt" },
-            "dependencies": ["T6"]
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "conveyor_belt"
+            },
+            "dependencies": [
+              "T6"
+            ]
           },
           {
             "id": "T8",
             "description": "Place test_block_8 on conveyor_belt.",
-            "required_skills": ["place"],
-            "args": { "object": "test_block_8", "location": "conveyor_belt" },
-            "dependencies": ["T7"]
+            "required_skills": [
+              "place"
+            ],
+            "args": {
+              "object": "test_block_8",
+              "location": "conveyor_belt"
+            },
+            "dependencies": [
+              "T7"
+            ]
           }
         ]
       }
@@ -640,30 +1078,289 @@
           {
             "id": "T1",
             "description": "Navigate up the mezzanine ramp to test_pedestal_10 in mezzanine.",
-            "required_skills": ["navigate_to"],
-            "args": { "location": "test_pedestal_10" },
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "test_pedestal_10"
+            },
             "dependencies": []
           },
           {
             "id": "T2",
             "description": "Pick up test_block_10 from test_pedestal_10.",
-            "required_skills": ["pick"],
-            "args": { "object": "test_block_10" },
-            "dependencies": ["T1"]
+            "required_skills": [
+              "pick"
+            ],
+            "args": {
+              "object": "test_block_10"
+            },
+            "dependencies": [
+              "T1"
+            ]
           },
           {
             "id": "T3",
             "description": "Navigate down the mezzanine ramp to conveyor_belt.",
-            "required_skills": ["navigate_to"],
-            "args": { "location": "conveyor_belt" },
-            "dependencies": ["T2"]
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "conveyor_belt"
+            },
+            "dependencies": [
+              "T2"
+            ]
           },
           {
             "id": "T4",
             "description": "Place test_block_10 on conveyor_belt.",
-            "required_skills": ["place"],
-            "args": { "object": "test_block_10", "location": "conveyor_belt" },
-            "dependencies": ["T3"]
+            "required_skills": [
+              "place"
+            ],
+            "args": {
+              "object": "test_block_10",
+              "location": "conveyor_belt"
+            },
+            "dependencies": [
+              "T3"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "plan_014",
+      "instruction": "Bring the boxes from pedestals 1 and 2 to the conveyor belt and put them down on the belt at the same time.",
+      "output": {
+        "status": "ok",
+        "subtasks": [
+          {
+            "id": "T1",
+            "description": "Navigate to test_pedestal_1.",
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "test_pedestal_1"
+            },
+            "dependencies": []
+          },
+          {
+            "id": "T2",
+            "description": "Pick up test_block_1 from test_pedestal_1.",
+            "required_skills": [
+              "pick"
+            ],
+            "args": {
+              "object": "test_block_1"
+            },
+            "dependencies": [
+              "T1"
+            ]
+          },
+          {
+            "id": "T3",
+            "description": "Navigate to conveyor_belt.",
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "conveyor_belt"
+            },
+            "dependencies": [
+              "T2"
+            ]
+          },
+          {
+            "id": "T4",
+            "description": "Place test_block_1 on conveyor_belt.",
+            "required_skills": [
+              "place"
+            ],
+            "args": {
+              "object": "test_block_1",
+              "location": "conveyor_belt"
+            },
+            "dependencies": [
+              "T3"
+            ]
+          },
+          {
+            "id": "T5",
+            "description": "Navigate to test_pedestal_2.",
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "test_pedestal_2"
+            },
+            "dependencies": []
+          },
+          {
+            "id": "T6",
+            "description": "Pick up test_block_2 from test_pedestal_2.",
+            "required_skills": [
+              "pick"
+            ],
+            "args": {
+              "object": "test_block_2"
+            },
+            "dependencies": [
+              "T5"
+            ]
+          },
+          {
+            "id": "T7",
+            "description": "Navigate to conveyor_belt.",
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "conveyor_belt"
+            },
+            "dependencies": [
+              "T6"
+            ]
+          },
+          {
+            "id": "T8",
+            "description": "Place test_block_2 on conveyor_belt, at the same time as test_block_1.",
+            "required_skills": [
+              "place"
+            ],
+            "args": {
+              "object": "test_block_2",
+              "location": "conveyor_belt"
+            },
+            "dependencies": [
+              "T7"
+            ],
+            "temporal_constraints": [
+              {
+                "type": "same_time",
+                "with": "T4"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "plan_015",
+      "instruction": "Move the box from pedestal 3 to the conveyor belt, and deliver the box from pedestal 8 to the conveyor belt within 30 seconds after the first box is placed.",
+      "output": {
+        "status": "ok",
+        "subtasks": [
+          {
+            "id": "T1",
+            "description": "Navigate to test_pedestal_3.",
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "test_pedestal_3"
+            },
+            "dependencies": []
+          },
+          {
+            "id": "T2",
+            "description": "Pick up test_block_3 from test_pedestal_3.",
+            "required_skills": [
+              "pick"
+            ],
+            "args": {
+              "object": "test_block_3"
+            },
+            "dependencies": [
+              "T1"
+            ]
+          },
+          {
+            "id": "T3",
+            "description": "Navigate to conveyor_belt.",
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "conveyor_belt"
+            },
+            "dependencies": [
+              "T2"
+            ]
+          },
+          {
+            "id": "T4",
+            "description": "Place test_block_3 on conveyor_belt.",
+            "required_skills": [
+              "place"
+            ],
+            "args": {
+              "object": "test_block_3",
+              "location": "conveyor_belt"
+            },
+            "dependencies": [
+              "T3"
+            ]
+          },
+          {
+            "id": "T5",
+            "description": "Navigate to test_pedestal_8.",
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "test_pedestal_8"
+            },
+            "dependencies": []
+          },
+          {
+            "id": "T6",
+            "description": "Pick up test_block_8 from test_pedestal_8.",
+            "required_skills": [
+              "pick"
+            ],
+            "args": {
+              "object": "test_block_8"
+            },
+            "dependencies": [
+              "T5"
+            ]
+          },
+          {
+            "id": "T7",
+            "description": "Navigate to conveyor_belt.",
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "conveyor_belt"
+            },
+            "dependencies": [
+              "T6"
+            ]
+          },
+          {
+            "id": "T8",
+            "description": "Place test_block_8 on conveyor_belt, within 30 s after test_block_3 is placed.",
+            "required_skills": [
+              "place"
+            ],
+            "args": {
+              "object": "test_block_8",
+              "location": "conveyor_belt"
+            },
+            "dependencies": [
+              "T7",
+              "T4"
+            ],
+            "temporal_constraints": [
+              {
+                "type": "within",
+                "after": "T4",
+                "max_gap_s": 30
+              }
+            ]
           }
         ]
       }

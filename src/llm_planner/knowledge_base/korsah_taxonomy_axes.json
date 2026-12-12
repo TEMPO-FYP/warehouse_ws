@@ -91,7 +91,7 @@
       "name": "Cross-Schedule Dependency Single-Task Single-Robot Instantaneous Assignment",
       "complexity": "NP-hard",
       "theoretical_formulation": "Assignment Problem with Side Constraints (APSC) (Mazzola and Neebe, 1986)",
-      "criteria": "Tasks are executable by individual robots and can be dispatched concurrently, but inter-task precedence or cross-robot ordering constraints link the completion of a task on one robot's schedule to the start of a task on another robot's schedule, or several robots' tasks contend for a shared capacity-limited resource (e.g. the single-lane ramp between floors).",
+      "criteria": "Tasks are executable by individual robots and can be dispatched concurrently, but inter-task precedence or cross-robot ordering constraints link the completion of a task on one robot's schedule to the start of a task on another robot's schedule, tasks on different robots must start simultaneously or within a bounded time gap (temporal_constraints), or several robots' tasks contend for a shared capacity-limited resource (e.g. the single-lane ramp between floors).",
       "optimization_target": "Satisfying inter-robot precedence and shared-resource side constraints while minimizing overall completion time (makespan)."
     },
     "XD[ST-SR-TA]": {

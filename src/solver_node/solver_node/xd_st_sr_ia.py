@@ -46,7 +46,7 @@ from solver_node.lsap_solver import (
     subtask_durations,
 )
 from solver_node.world_model import WorldModel
-from solver_node.xd_jobs import Edge, Job, JobSplit, JobSplitError, split_jobs
+from solver_node.xd_jobs import Job, JobSplit, JobSplitError, split_jobs
 
 SOLVER_METHOD = 'milp_highs_makespan'
 OBJECTIVE = 'lexicographic(makespan, sum_job_finish)'
@@ -79,59 +79,75 @@ class XdSolution:
     optimal: bool = False
 
 
-# --------------------------------------------------------------------------- schedule
-def evaluate_schedule(
-    jobs: Sequence[Job],
-    durations: DurationTable,
-    cross_edges: Sequence[Edge],
-    order: Sequence[str],
-    robot_of_job: Dict[int, int],
-) -> XdSolution:
+# --------------------------------------------------------------------------- rows
+AFTER = 'after'
+SAME_TIME = 'same_time'
+WITHIN = 'within'
+TIMING_KINDS = (AFTER, SAME_TIME, WITHIN)
+
+
+@dataclass(frozen=True)
+class TimingConstraint:
     """
-    Earliest start/finish of every subtask for a fixed assignment.
+    One timing row between subtask ``p`` and subtask ``q`` (``d_p`` = p's duration).
 
-    A subtask starts when the previous step of its own job and every cross-edge
-    predecessor have finished. ``order`` must be a topological order of the
-    DAG (all in-job and cross edges point forward in it).
+    * ``after``:     S_q >= S_p + d_p          (q starts after p finishes)
+    * ``same_time``: S_q == S_p                (q and p start together)
+    * ``within``:    S_q <= S_p + d_p + gap    (q starts at most ``gap`` s after p
+      finishes; the "after" part comes from the DAG arrow p -> q)
     """
-    job_of: Dict[str, int] = {}
-    pos_in_job: Dict[str, int] = {}
-    prev_in_job: Dict[str, Optional[str]] = {}
-    for job in jobs:
-        prev = None
-        for k, tid in enumerate(job.subtask_ids):
-            job_of[tid] = job.index
-            pos_in_job[tid] = k
-            prev_in_job[tid] = prev
-            prev = tid
-    cross_preds: Dict[str, List[str]] = {}
-    for p, q in cross_edges:
-        cross_preds.setdefault(q, []).append(p)
 
-    start: Dict[str, float] = {}
-    finish: Dict[str, float] = {}
-    for tid in order:
-        j = job_of[tid]
-        steps = durations[j][robot_of_job[j]]
-        preds = list(cross_preds.get(tid, []))
-        if prev_in_job[tid] is not None:
-            preds.append(prev_in_job[tid])
-        start[tid] = max((finish[p] for p in preds), default=0.0)
-        finish[tid] = start[tid] + steps[pos_in_job[tid]]
-
-    job_finish = {job.index: finish[job.subtask_ids[-1]] for job in jobs}
-    return XdSolution(
-        status='ok',
-        robot_of_job=dict(robot_of_job),
-        makespan=max(job_finish.values(), default=0.0),
-        sum_finish=sum(job_finish.values()),
-        start=start,
-        finish=finish,
-        job_finish=job_finish,
-    )
+    p: str
+    q: str
+    kind: str = AFTER
+    gap: float = 0.0
 
 
-# --------------------------------------------------------------------------- MILP
+@dataclass
+class InterferenceZone:
+    """
+    Congestion zone (Nam & Shell convex penalty, modelled as a delay).
+
+    ``jobs`` maps a job index to ``(step id, robots)``: the job's first step in
+    the zone and the robots for which the job's route uses the zone. When ``n``
+    jobs use the zone, each of them is delayed by ``delay_s[n-1]`` seconds at
+    that step (convex, non-decreasing; the last slope is extended).
+    """
+
+    name: str
+    jobs: Dict[int, Tuple[str, Tuple[int, ...]]]
+    delay_s: Sequence[float]
+
+    def delay(self, n: int) -> float:
+        if n <= 0:
+            return 0.0
+        d = list(self.delay_s) or [0.0]
+        if n <= len(d):
+            return float(d[n - 1])
+        slope = d[-1] - d[-2] if len(d) > 1 else 0.0
+        return float(d[-1] + slope * (n - len(d)))
+
+    def pieces(self) -> List[Tuple[float, float]]:
+        """Lines ``a*n + b`` whose maximum equals :meth:`delay` for integers n >= 1."""
+        d = list(self.delay_s) or [0.0]
+        lines = [(0.0, float(d[0]))]
+        for k in range(1, len(d)):
+            a = float(d[k] - d[k - 1])
+            lines.append((a, float(d[k - 1]) - a * k))
+        return lines
+
+
+def _as_timing(items: Sequence[Any]) -> List[TimingConstraint]:
+    out = []
+    for item in items:
+        if isinstance(item, TimingConstraint):
+            out.append(item)
+        else:
+            p, q = item
+            out.append(TimingConstraint(p, q, AFTER))
+    return out
+
+
 class _Rows:
     """Sparse row accumulator for ``lb <= A x <= ub``."""
 
@@ -157,22 +173,31 @@ class _Rows:
         return LinearConstraint(a.tocsr(), np.array(self.lb), np.array(self.ub))
 
 
-def solve_xd_core(
+@dataclass
+class _Model:
+    rows: _Rows
+    n_vars: int
+    x_idx: Dict[Tuple[int, int], int]
+    s_idx: Dict[str, int]
+    c_idx: Dict[int, int]
+    m_idx: int
+    d_of_step: Dict[str, List[int]]          # interference delay vars added to a step
+    d_idx: List[int]
+
+
+def _build_model(
     jobs: Sequence[Job],
     n_robots: int,
     durations: DurationTable,
-    cross_edges: Sequence[Edge],
-    order: Sequence[str],
-    side_constraints: Sequence[SideConstraint] = (),
-    time_limit_s: float = 10.0,
-) -> XdSolution:
-    """Build and solve the XD[ST-SR-IA] MILP for given per-step durations."""
-    if not jobs:
-        return XdSolution(status='ok', optimal=True)
-
-    # ---- variable layout: [x_(j,i) feasible pairs | S_s | C_j | M]
+    timing: Sequence[TimingConstraint],
+    side_constraints: Sequence[SideConstraint],
+    interference: Sequence[InterferenceZone],
+    fixed: Optional[Dict[int, int]] = None,
+) -> _Model:
+    """Variables ``[x | S | C | M | D]`` and every row of the XD[ST-SR-IA] model."""
     pairs = [(j.index, i) for j in jobs for i in range(n_robots)
-             if durations[j.index][i] is not None]
+             if durations[j.index][i] is not None
+             and (fixed is None or fixed.get(j.index) == i)]
     x_idx = {p: k for k, p in enumerate(pairs)}
     sub_ids = [tid for j in jobs for tid in j.subtask_ids]
     s_idx = {tid: len(pairs) + k for k, tid in enumerate(sub_ids)}
@@ -180,14 +205,29 @@ def solve_xd_core(
     m_idx = len(pairs) + len(sub_ids) + len(jobs)
     n_vars = m_idx + 1
 
+    d_of_step: Dict[str, List[int]] = {}
+    d_idx: List[int] = []
+    zone_vars: List[Tuple[InterferenceZone, Dict[int, int]]] = []
+    for zone in interference:
+        per_job = {}
+        for j, (step, _robots) in zone.jobs.items():
+            per_job[j] = n_vars
+            d_of_step.setdefault(step, []).append(n_vars)
+            d_idx.append(n_vars)
+            n_vars += 1
+        zone_vars.append((zone, per_job))
+
     job_of = {tid: j.index for j in jobs for tid in j.subtask_ids}
     pos_of = {tid: k for j in jobs for k, tid in enumerate(j.subtask_ids)}
 
     def duration_terms(tid: str) -> Dict[int, float]:
-        """Return ``{x index: -d}`` so a row reads ``... - sum_i d_is x_ij``."""
+        """Return ``{var: -coef}`` so a row reads ``... - (d_s + delay_s)``."""
         j = job_of[tid]
-        return {x_idx[(j, i)]: -durations[j][i][pos_of[tid]]
-                for i in range(n_robots) if (j, i) in x_idx}
+        terms = {x_idx[(j, i)]: -durations[j][i][pos_of[tid]]
+                 for i in range(n_robots) if (j, i) in x_idx}
+        for d in d_of_step.get(tid, []):
+            terms[d] = -1.0
+        return terms
 
     rows = _Rows()
     for j in jobs:                                                    # (2)
@@ -207,11 +247,17 @@ def solve_xd_core(
             coeffs[s_idx[nxt]] = 1.0
             coeffs[s_idx[prev]] = -1.0
             rows.add(coeffs, 0.0, np.inf)
-    for p, q in cross_edges:                                          # (8)
-        coeffs = duration_terms(p)
-        coeffs[s_idx[q]] = 1.0
-        coeffs[s_idx[p]] = -1.0
-        rows.add(coeffs, 0.0, np.inf)
+    for tc in timing:                                                 # (8)
+        if tc.kind == SAME_TIME:
+            rows.add({s_idx[tc.q]: 1.0, s_idx[tc.p]: -1.0}, 0.0, 0.0)
+            continue
+        coeffs = duration_terms(tc.p)
+        coeffs[s_idx[tc.q]] = 1.0
+        coeffs[s_idx[tc.p]] = -1.0
+        if tc.kind == WITHIN:
+            rows.add(coeffs, -np.inf, float(tc.gap))
+        else:
+            rows.add(coeffs, 0.0, np.inf)
     for j in jobs:                                                    # (9)
         last = j.subtask_ids[-1]
         coeffs = duration_terms(last)
@@ -221,17 +267,127 @@ def solve_xd_core(
     for j in jobs:                                                    # (10)
         rows.add({m_idx: 1.0, c_idx[j.index]: -1.0}, 0.0, np.inf)
 
+    # (11) interference: D_jz >= a*n_z + b - M*(1 - y_jz), n_z = sum_j y_jz,
+    #      y_jz = sum_{i using z} x_ij  (exact for a convex, non-decreasing delay).
+    for zone, per_job in zone_vars:
+        y_terms = {j: {x_idx[(j, i)]: 1.0 for i in robots if (j, i) in x_idx}
+                   for j, (_step, robots) in zone.jobs.items()}
+        n_max = len(zone.jobs)
+        big_m = max(0.0, max(a * n_max + b for a, b in zone.pieces()))
+        for j, d_var in per_job.items():
+            for a, b in zone.pieces():
+                coeffs: Dict[int, float] = {d_var: 1.0}
+                for jj, terms in y_terms.items():
+                    for var, v in terms.items():
+                        coeffs[var] = coeffs.get(var, 0.0) - a * v
+                for var, v in y_terms[j].items():
+                    coeffs[var] = coeffs.get(var, 0.0) - big_m * v
+                rows.add(coeffs, b - big_m, np.inf)
+
+    return _Model(rows, n_vars, x_idx, s_idx, c_idx, m_idx, d_of_step, d_idx)
+
+
+# --------------------------------------------------------------------------- schedule
+def evaluate_schedule(
+    jobs: Sequence[Job],
+    durations: DurationTable,
+    timing: Sequence[Any],
+    order: Sequence[str] = (),
+    robot_of_job: Optional[Dict[int, int]] = None,
+    interference: Sequence[InterferenceZone] = (),
+) -> XdSolution:
+    """
+    Earliest feasible start/finish of every subtask for a fixed assignment.
+
+    Solves the timing rows as an LP with ``x`` fixed (minimise the sum of start
+    times, finish times and delays), which gives each subtask its earliest
+    start even with ``same_time`` / ``within`` rows. ``order`` is accepted for
+    backward compatibility and not needed.
+    """
+    robot_of_job = dict(robot_of_job or {})
+    timing = _as_timing(timing)
+    n_robots = 1 + max(robot_of_job.values(), default=0)
+    model = _build_model(jobs, n_robots, durations, timing, (), interference, fixed=robot_of_job)
+    if len(model.x_idx) != len(jobs):
+        return XdSolution(status='infeasible', message='assignment uses a forbidden pair')
+    c = np.zeros(model.n_vars)
+    for idx in list(model.s_idx.values()) + list(model.c_idx.values()) + model.d_idx:
+        c[idx] = 1.0
+    lb = np.zeros(model.n_vars)
+    ub = np.full(model.n_vars, np.inf)
+    for k in model.x_idx.values():
+        lb[k] = ub[k] = 1.0
+    res = milp(c, constraints=[model.rows.constraint(model.n_vars)],
+               integrality=np.zeros(model.n_vars), bounds=Bounds(lb, ub),
+               options={'disp': False})
+    if res.x is None:
+        return XdSolution(status='infeasible', message=f'HiGHS: {res.message}',
+                          robot_of_job=robot_of_job)
+    return _extract(jobs, durations, model, res.x, robot_of_job)
+
+
+def _extract(
+    jobs: Sequence[Job],
+    durations: DurationTable,
+    model: _Model,
+    xvec: np.ndarray,
+    robot_of_job: Dict[int, int],
+) -> XdSolution:
+    start: Dict[str, float] = {}
+    finish: Dict[str, float] = {}
+    for job in jobs:
+        steps = durations[job.index][robot_of_job[job.index]]
+        for k, tid in enumerate(job.subtask_ids):
+            delay = sum(float(xvec[d]) for d in model.d_of_step.get(tid, []))
+            start[tid] = round(float(xvec[model.s_idx[tid]]), 9)
+            finish[tid] = round(start[tid] + steps[k] + delay, 9)
+    job_finish = {job.index: finish[job.subtask_ids[-1]] for job in jobs}
+    return XdSolution(
+        status='ok',
+        robot_of_job=dict(robot_of_job),
+        makespan=max(job_finish.values(), default=0.0),
+        sum_finish=sum(job_finish.values()),
+        start=start,
+        finish=finish,
+        job_finish=job_finish,
+    )
+
+
+# --------------------------------------------------------------------------- MILP
+def solve_xd_core(
+    jobs: Sequence[Job],
+    n_robots: int,
+    durations: DurationTable,
+    timing: Sequence[Any],
+    order: Sequence[str] = (),
+    side_constraints: Sequence[SideConstraint] = (),
+    time_limit_s: float = 10.0,
+    interference: Sequence[InterferenceZone] = (),
+) -> XdSolution:
+    """
+    Build and solve the XD[ST-SR-IA] MILP for given per-step durations.
+
+    ``timing`` holds :class:`TimingConstraint` rows (plain ``(p, q)`` pairs mean
+    ``after``). Objective: minimise the makespan, then (with the makespan fixed)
+    the total job finish time. Reported times come from :func:`evaluate_schedule`.
+    """
+    if not jobs:
+        return XdSolution(status='ok', optimal=True)
+    timing = _as_timing(timing)
+    model = _build_model(jobs, n_robots, durations, timing, side_constraints, interference)
+    n_vars, rows = model.n_vars, model.rows
+
     integrality = np.zeros(n_vars)
-    integrality[:len(pairs)] = 1
+    integrality[list(model.x_idx.values())] = 1
     lb = np.zeros(n_vars)                                             # (6)
     ub = np.full(n_vars, np.inf)
-    ub[:len(pairs)] = 1.0
+    ub[list(model.x_idx.values())] = 1.0
     bounds = Bounds(lb, ub)
     options = {'time_limit': float(time_limit_s), 'mip_rel_gap': 1e-7, 'disp': False}
 
     # ---- solve 1: minimise makespan
     c1 = np.zeros(n_vars)
-    c1[m_idx] = 1.0
+    c1[model.m_idx] = 1.0
     res1 = milp(c1, constraints=[rows.constraint(n_vars)], integrality=integrality,
                 bounds=bounds, options=options)
     if res1.x is None:
@@ -241,25 +397,23 @@ def solve_xd_core(
 
     # ---- solve 2: fix makespan, minimise total job finish time
     best_x = res1.x
-    m_star = float(res1.x[m_idx])
-    rows.add({m_idx: 1.0}, -np.inf, m_star * (1.0 + 1e-6) + 1e-6)
+    m_star = float(res1.x[model.m_idx])
+    rows.add({model.m_idx: 1.0}, -np.inf, m_star * (1.0 + 1e-6) + 1e-6)
     c2 = np.zeros(n_vars)
-    for j in jobs:
-        c2[c_idx[j.index]] = 1.0
+    for idx in model.c_idx.values():
+        c2[idx] = 1.0
     res2 = milp(c2, constraints=[rows.constraint(n_vars)], integrality=integrality,
                 bounds=bounds, options=options)
     if res2.x is not None:
         best_x = res2.x
         optimal = optimal and res2.status == 0
 
-    robot_of_job: Dict[int, int] = {}
-    for (j, i), k in x_idx.items():
-        if best_x[k] > 0.5:
-            robot_of_job[j] = i
+    robot_of_job = {j: i for (j, i), k in model.x_idx.items() if best_x[k] > 0.5}
     if len(robot_of_job) != len(jobs):
         return XdSolution(status='error', message='HiGHS returned a non-integral assignment.')
 
-    sol = evaluate_schedule(jobs, durations, cross_edges, order, robot_of_job)
+    sol = evaluate_schedule(jobs, durations, timing, robot_of_job=robot_of_job,
+                            interference=interference)
     sol.optimal = optimal
     return sol
 
@@ -284,6 +438,45 @@ def build_side_constraints(
     if not coeffs:
         return []
     return [SideConstraint(name='ramp', coeffs=coeffs, bound=float(capacity))]
+
+
+# --------------------------------------------------------------------------- timing
+def build_timing_constraints(
+    subtasks: List[Dict[str, Any]],
+    split: JobSplit,
+) -> Tuple[List[TimingConstraint], List[str]]:
+    """
+    Build timing rows from the DAG and the optional ``temporal_constraints`` field.
+
+    * Every cross-job DAG arrow p -> q becomes ``after``.
+    * ``{"type": "same_time", "with": p}`` on q becomes ``same_time``.
+    * ``{"type": "within", "after": p, "max_gap_s": w}`` on q becomes ``within``
+      (the "after" part is the DAG arrow p -> q, in-job or cross).
+
+    :return: ``(rows, problems)``; ``problems`` lists constraints that cannot
+        hold under ST, e.g. two steps of one job that must start together.
+    """
+    rows = [TimingConstraint(p, q, AFTER) for p, q in split.cross_edges]
+    problems: List[str] = []
+    for st in subtasks:
+        q = st['id']
+        for tc in st.get('temporal_constraints', []) or []:
+            kind = tc.get('type')
+            p = tc.get('with') if kind == SAME_TIME else tc.get('after')
+            if kind not in (SAME_TIME, WITHIN) or p not in split.job_of:
+                problems.append(f'{q}: unsupported temporal constraint {tc!r}')
+                continue
+            if kind == SAME_TIME:
+                if split.job_of[p] == split.job_of[q]:
+                    problems.append(
+                        f'{q} and {p} must start at the same time but belong to one job '
+                        f'(one robot does one step at a time)'
+                    )
+                    continue
+                rows.append(TimingConstraint(p, q, SAME_TIME))
+            else:
+                rows.append(TimingConstraint(p, q, WITHIN, float(tc.get('max_gap_s', 0.0))))
+    return rows, problems
 
 
 # --------------------------------------------------------------------------- wrapper
@@ -353,14 +546,19 @@ def solve_xd_st_sr_ia(
             _job_reasons(job, reasons[job.index]) for job in stuck)
         return outcome
 
+    timing, problems = build_timing_constraints(subtasks, split)
+    if problems:
+        outcome.reason = 'Timing constraints cannot hold: ' + '; '.join(problems)
+        return outcome
+
     side = build_side_constraints(jobs, ramp_use, cfg)
-    sol = solve_xd_core(jobs, len(robots), durations, split.cross_edges, split.order, side,
+    sol = solve_xd_core(jobs, len(robots), durations, timing, split.order, side,
                         time_limit_s=cfg.milp_time_limit_s)
     if sol.status != 'ok':
         outcome.status = 'infeasible' if sol.status == 'infeasible' else 'error'
         outcome.reason = 'No feasible XD[ST-SR-IA] assignment. ' + sol.message
         if sol.status == 'infeasible' and side:
-            relaxed = solve_xd_core(jobs, len(robots), durations, split.cross_edges,
+            relaxed = solve_xd_core(jobs, len(robots), durations, timing,
                                     split.order, time_limit_s=cfg.milp_time_limit_s)
             if relaxed.status == 'ok':
                 need = [job.label for job in jobs
@@ -412,6 +610,11 @@ def solve_xd_st_sr_ia(
         'sum_job_finish_s': round(sol.sum_finish, 3),
         'optimal': sol.optimal,
         'cross_edges': [list(e) for e in split.cross_edges],
+        'timing_constraints': [
+            {'p': tc.p, 'q': tc.q, 'kind': tc.kind,
+             **({'gap_s': tc.gap} if tc.kind == WITHIN else {})}
+            for tc in timing
+        ],
         'side_constraints': [
             {'name': sc.name, 'bound': sc.bound} for sc in side
         ],

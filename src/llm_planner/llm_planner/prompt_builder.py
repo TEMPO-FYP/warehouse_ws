@@ -99,7 +99,18 @@ Rules you must follow:
     Every "object" and "location" value in subtask args MUST strictly match
     an exact ID listed in the ENVIRONMENT section. Never invent, hallucinate,
     or guess entity IDs. If a requested object or location does not exist in
-    the environment, return status "clarification_needed" or "infeasible"."""
+    the environment, return status "clarification_needed" or "infeasible".
+18. "dependencies" only means "starts after". Add the optional
+    "temporal_constraints" list to a subtask ONLY when the instruction
+    explicitly asks for timing between two subtasks:
+    - {"type": "same_time", "with": "<id>"} when two subtasks must start
+      together (e.g. "place both boxes at the same time"). The two subtasks
+      must not depend on each other.
+    - {"type": "within", "after": "<id>", "max_gap_s": <seconds>} when a
+      subtask must start no later than the given seconds after another one
+      finishes (e.g. "deliver B within 30 seconds after A"). The "after" id
+      must also be listed in that subtask's dependencies.
+    Never use temporal_constraints to choose or imply which robot does what."""
 
 
 # Output schema
@@ -115,7 +126,8 @@ _SCHEMA = """For status "ok", output this structure:
       "description": "<what this subtask does in plain English>",
       "required_skills": ["<exactly one skill name from the skill list>"],
       "args": { "<input_name>": "<value>" },
-      "dependencies": ["<ids of subtasks that must complete before this one, or empty list>"]
+      "dependencies": ["<ids of subtasks that must complete before this one, or empty list>"],
+      "temporal_constraints": [ /* OPTIONAL, see rule 18; omit when not needed */ ]
     }
   ]
 }

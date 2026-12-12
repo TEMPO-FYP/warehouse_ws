@@ -13,6 +13,7 @@ from solver_node.xd_st_sr_ia import (
     SideConstraint,
     solve_xd_core,
     solve_xd_st_sr_ia,
+    TimingConstraint,
 )
 
 MANIP = ['navigate_to', 'pick', 'place']
@@ -55,6 +56,8 @@ def _brute_force(jobs, n_robots, durations, cross, order, side=()):
                for sc in side):
             continue
         sol = evaluate_schedule(jobs, durations, cross, order, assign)
+        if sol.status != 'ok':
+            continue
         key = (round(sol.makespan, 6), round(sol.sum_finish, 6))
         best = key if best is None or key < best else best
     return best
@@ -142,6 +145,10 @@ def test_matches_brute_force_on_random_instances(seed):
                 q = jobs[b].subtask_ids[rng.randrange(steps)]
                 if rank[p] < rank[q]:
                     cross.append((p, q))
+                    if rng.random() < 0.3:
+                        cross.append(TimingConstraint(p, q, 'within', float(rng.randint(0, 20))))
+                elif rng.random() < 0.3:
+                    cross.append(TimingConstraint(p, q, 'same_time'))
     side = []
     if rng.random() < 0.5:
         coeffs = {(j, i): 1.0 for j in range(n_jobs) for i in range(n_robots)
@@ -352,3 +359,52 @@ def test_payload_is_summed_over_objects_carried_together():
         _st('S4', 'place', ['S3'], object='b', location='origin'),
     ]
     assert subtask_durations(seq, light, world, CostModelConfig()).feasible
+
+
+# --------------------------------------------------------------------------- timing kinds
+def test_same_time_starts_both_at_the_later_arrival():
+    jobs = _jobs(2, 2)
+    durations = [[[20, 25], [30, 25]],
+                 [[10, 25], [12, 25]]]
+    timing = [TimingConstraint('j0s1', 'j1s1', 'same_time')]
+    sol = solve_xd_core(jobs, 2, durations, timing)
+    assert sol.status == 'ok'
+    assert sol.start['j0s1'] == pytest.approx(sol.start['j1s1'])
+    # A->job0 (20), B->job1 (12): both start at 20, makespan 45.
+    assert sol.robot_of_job == {0: 0, 1: 1}
+    assert sol.makespan == pytest.approx(45.0)
+
+
+def test_time_window_changes_the_assignment():
+    # job1's place must start at most 5 s after job0's place finishes.
+    jobs = _jobs(2, 2)
+    durations = [[[10, 10], [40, 10]],
+                 [[60, 10], [12, 10]]]
+    after = TimingConstraint('j0s1', 'j1s1', 'after')
+    sol = solve_xd_core(jobs, 2, durations, [after])
+    assert sol.robot_of_job == {0: 0, 1: 1}            # natural plan: job1 waits for job0
+    window = TimingConstraint('j0s1', 'j1s1', 'within', 5.0)
+    sol = solve_xd_core(jobs, 2, durations, [after, window])
+    assert sol.status == 'ok'
+    assert sol.start['j1s1'] <= sol.finish['j0s1'] + 5.0 + 1e-6
+    # job0's place is delayed so that job1's place can follow within 5 s.
+    assert sol.start['j1s1'] >= sol.finish['j0s1'] - 1e-6
+
+
+def test_same_time_inside_one_job_is_rejected():
+    subtasks = _delivery('A', 'shelf_n', 'box_n', 'station')
+    subtasks[3]['temporal_constraints'] = [{'type': 'same_time', 'with': 'A1'}]
+    out = solve_xd_st_sr_ia(subtasks, {'r1': _robot()}, _flat_world())
+    assert out.status == 'infeasible'
+    assert 'one job' in out.reason
+
+
+def test_temporal_constraints_reach_the_output():
+    subtasks = (_delivery('A', 'shelf_n', 'box_n', 'station')
+                + _delivery('B', 'shelf_s', 'box_s', 'station'))
+    subtasks[7]['temporal_constraints'] = [{'type': 'same_time', 'with': 'A4'}]
+    out = solve_xd_st_sr_ia(subtasks, {'r1': _robot(), 'r2': _robot()}, _flat_world())
+    assert out.status == 'ok', out.reason
+    assert {'p': 'A4', 'q': 'B4', 'kind': 'same_time'} in out.extras['timing_constraints']
+    sched = {s['id']: s for s in out.extras['schedule']}
+    assert sched['A4']['planned_start_s'] == pytest.approx(sched['B4']['planned_start_s'])
