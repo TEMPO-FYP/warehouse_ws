@@ -42,6 +42,20 @@ class TestLLMClientOpenRouter(unittest.TestCase):
             planner_config.OPENROUTER_MODEL,
         )
 
+    def test_vertex_provider_uses_project_and_adc(self):
+        """Vertex needs a project ID (no API key) and builds a Vertex AI client."""
+        self.assertEqual(
+            planner_config.get_default_model("vertex"), planner_config.VERTEX_MODEL
+        )
+        if llm_client.genai is None:
+            self.skipTest("google-genai not installed")
+        with patch.object(llm_client, "VERTEX_PROJECT", None):
+            with self.assertRaises(ValueError):
+                llm_client.get_client("vertex")
+        with patch.object(llm_client, "VERTEX_PROJECT", "demo-project"):
+            client = llm_client.get_client("vertex")
+        self.assertTrue(getattr(client, "vertexai", False))
+
     def test_get_client_openrouter_requires_key_and_rejects_unknown(self):
         """Verify missing API key and unknown provider raise clear ValueErrors."""
         with patch.object(llm_client, "OPENROUTER_API_KEY", None):

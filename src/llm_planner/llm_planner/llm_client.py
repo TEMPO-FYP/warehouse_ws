@@ -1,7 +1,8 @@
 """
 llm_client.py
 
-Unified LLM API client wrapper supporting Google Gemini, Groq, and OpenRouter.
+Unified LLM API client wrapper supporting Google Gemini (API key or Vertex AI),
+Groq, and OpenRouter.
 Provides deterministic structured JSON generation.
 """
 
@@ -21,6 +22,9 @@ from llm_planner.config import (
     OPENROUTER_API_KEY,
     OPENROUTER_BASE_URL,
     OPENROUTER_MODEL,
+    VERTEX_LOCATION,
+    VERTEX_MODEL,
+    VERTEX_PROJECT,
 )
 
 try:
@@ -150,6 +154,17 @@ def get_client(provider: Optional[str] = None) -> Any:
                 "google-genai package is not installed. Run 'pip install google-genai'."
             )
         return genai.Client(api_key=GEMINI_API_KEY)
+    elif selected_provider == "vertex":
+        if genai is None:
+            raise ImportError(
+                "google-genai package is not installed. Run 'pip install google-genai'."
+            )
+        if not VERTEX_PROJECT:
+            raise ValueError(
+                "VERTEX_PROJECT is not set. Add your Google Cloud project ID to src/llm_planner/.env."
+            )
+        # Authenticates with Application Default Credentials (no API key).
+        return genai.Client(vertexai=True, project=VERTEX_PROJECT, location=VERTEX_LOCATION)
     elif selected_provider == "groq":
         if Groq is None:
             raise ImportError("groq package is not installed. Run 'pip install groq'.")
@@ -162,7 +177,7 @@ def get_client(provider: Optional[str] = None) -> Any:
     else:
         raise ValueError(
             f"Unsupported LLM_PROVIDER '{selected_provider}'. "
-            "Must be 'gemini', 'groq', or 'openrouter'."
+            "Must be 'gemini', 'vertex', 'groq', or 'openrouter'."
         )
 
 
@@ -182,7 +197,8 @@ def call_llm_chat(
 
     # Check if Google GenAI client
     if genai is not None and isinstance(client, genai.Client):
-        selected_model = model or GEMINI_MODEL
+        default = VERTEX_MODEL if getattr(client, "vertexai", False) else GEMINI_MODEL
+        selected_model = model or default
         # Extract system prompt if present in messages
         system_instruction = None
         user_model_messages = []
