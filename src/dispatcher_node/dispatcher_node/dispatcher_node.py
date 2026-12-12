@@ -236,13 +236,20 @@ class DispatcherNode(Node):
             for warning in late_within(task, self._finish_time, now):
                 self.get_logger().warn(f"[release] within constraint missed: {warning}")
             self._released.add(task_id)
-            self._in_flight[task_id] = str(task.get("robot", "") or "")
+            robot = str(task.get('robot', '') or '')
+            self._in_flight[task_id] = robot
             payload = json.dumps({
                 "plan_id": self._plan_id,
                 "task_id": task["id"],
                 "robot": task.get("robot", ""),
                 "required_skills": task.get("required_skills", []),
                 "args": task.get("args", {}),
+                # No later subtask of this plan is assigned to this robot: the
+                # controller may move it out of the way once this one is done.
+                'last_for_robot': bool(robot) and not any(
+                    str(t.get('robot', '') or '') == robot and tid not in self._released
+                    for tid, t in self._task_map.items()
+                ),
             })
             out = String()
             out.data = payload

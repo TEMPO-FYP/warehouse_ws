@@ -57,3 +57,15 @@ def test_other_plan_feedback_ignored(node):
     node._start_plan('p', PLAN)
     node._handle_feedback(json.dumps({'plan_id': 'q', 'task_id': 'T1', 'stage': 'complete'}))
     assert node.sent == ['T1', 'T3']
+
+
+def test_last_subtask_of_each_robot_is_flagged(node):
+    """Each robot's final subtask carries last_for_robot=True."""
+    payloads = []
+    node._subtask_pub.publish = lambda msg: payloads.append(json.loads(msg.data))
+    node._start_plan('p', PLAN)
+    _complete(node, 'T1')
+    _complete(node, 'T3')
+    _complete(node, 'T2')
+    last = {p['task_id']: p['last_for_robot'] for p in payloads}
+    assert last == {'T1': False, 'T3': False, 'T2': True, 'T4': True}

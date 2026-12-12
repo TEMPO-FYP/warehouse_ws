@@ -279,6 +279,7 @@ Coordinates parallel and sequential execution of the allocated DAG across the ro
   - Subscribes to `/mission/assigned_plan` (`std_msgs/String`) and `/mission/feedback` (`std_msgs/String`).
   - Reconstructs the NetworkX `DiGraph` (`dep -> task_id`) and publishes subtasks to `/mission/subtask` (`std_msgs/String`) **event by event** (rule in **[release_logic.py](file:///home/taha/Desktop/FYP/warehouse_ws/src/dispatcher_node/dispatcher_node/release_logic.py)**, `ready_subtasks`). A subtask is released when (1) all its `dependencies` are complete, (2) its robot has no other released subtask still running, and (3) for a `same_time` group, all members meet (1) and (2) (released together). Rule (1) alone guarantees no dependency is broken; (2) and (3) only delay releases.
   - `within` temporal constraints are monitored (`late_within` logs a warning when missed), not enforced. A plan that can never progress (`stalled`) is aborted.
+  - Each published subtask carries `last_for_robot`: true when no other subtask of the plan assigned to that robot is still unreleased (the controller then moves the robot clear of two-sided fixtures).
   - Tracks per-subtask execution feedback on `/mission/feedback`:
     - Logs and continues on intermediate `in_progress` updates.
     - Marks tasks finished on `stage == "complete"` (`status in {"ok", "success", "completed", "complete"}`).
@@ -466,7 +467,8 @@ All mission pipeline topic payloads use `std_msgs/msg/String` containing UTF-8 J
   "task_id": "T1",
   "robot": "b1z1_1",
   "required_skills": ["navigate_to"],
-  "args": { "location": "Picking_Shelves.001" }
+  "args": { "location": "Picking_Shelves.001" },
+  "last_for_robot": false
 }
 ```
 
