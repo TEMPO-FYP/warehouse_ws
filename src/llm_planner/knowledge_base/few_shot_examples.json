@@ -1450,35 +1450,35 @@
     },
     {
       "id": "plan_016",
-      "instruction": "Place the red box from shelf A on the packing table, then put it on shelf C.",
+      "instruction": "Place the box from pedestal 4 on the conveyor belt, then put it on pedestal 6.",
       "output": {
         "reasoning": [
-          "The instruction moves one box in two legs: shelf A to the packing table, then the packing table to shelf C.",
-          "After T4 the red box lies on the packing table. To put it on shelf C, a robot must go to the packing table and pick it up again. The user did not write these steps, but they are implied, exactly like the travel before any pick. The instruction is not contradictory.",
-          "The trip to the packing table for the second leg (T5) can start at once; only the second pick (T6) must wait until the box has been placed there (T4).",
+          "The instruction moves one box in two legs: pedestal 4 to the conveyor belt, then the conveyor belt to pedestal 6.",
+          "After T4 the box lies on the conveyor belt. To put it on pedestal 6, a robot must go to the belt and pick it up again. The user did not write these steps, but they are implied, exactly like the travel before any pick. The instruction is not contradictory.",
+          "The trip to the belt for the second leg (T5) can start at once; only the second pick (T6) must wait until the box has been placed on the belt (T4).",
           "No timing words, so no temporal_constraints. Status ok."
         ],
         "status": "ok",
         "subtasks": [
           {
             "id": "T1",
-            "description": "Navigate to shelf A.",
+            "description": "Navigate to test_pedestal_4.",
             "required_skills": [
               "navigate_to"
             ],
             "args": {
-              "location": "shelf_A"
+              "location": "test_pedestal_4"
             },
             "dependencies": []
           },
           {
             "id": "T2",
-            "description": "Pick up the red box from shelf A.",
+            "description": "Pick up test_block_4 from test_pedestal_4.",
             "required_skills": [
               "pick"
             ],
             "args": {
-              "object": "red_box"
+              "object": "test_block_4"
             },
             "dependencies": [
               "T1"
@@ -1486,12 +1486,12 @@
           },
           {
             "id": "T3",
-            "description": "Navigate to the packing table with the red box.",
+            "description": "Navigate to the conveyor belt with test_block_4.",
             "required_skills": [
               "navigate_to"
             ],
             "args": {
-              "location": "packing_table"
+              "location": "conveyor_belt"
             },
             "dependencies": [
               "T2"
@@ -1499,13 +1499,13 @@
           },
           {
             "id": "T4",
-            "description": "Place the red box on the packing table.",
+            "description": "Place test_block_4 on the conveyor belt.",
             "required_skills": [
               "place"
             ],
             "args": {
-              "object": "red_box",
-              "location": "packing_table"
+              "object": "test_block_4",
+              "location": "conveyor_belt"
             },
             "dependencies": [
               "T3"
@@ -1513,23 +1513,23 @@
           },
           {
             "id": "T5",
-            "description": "Navigate to the packing table to collect the red box for the second leg (can start at once).",
+            "description": "Navigate to the conveyor belt to collect test_block_4 for the second leg (can start at once).",
             "required_skills": [
               "navigate_to"
             ],
             "args": {
-              "location": "packing_table"
+              "location": "conveyor_belt"
             },
             "dependencies": []
           },
           {
             "id": "T6",
-            "description": "Pick the red box up again from the packing table, after it has been placed there.",
+            "description": "Pick test_block_4 up again from the conveyor belt, after it has been placed there.",
             "required_skills": [
               "pick"
             ],
             "args": {
-              "object": "red_box"
+              "object": "test_block_4"
             },
             "dependencies": [
               "T5",
@@ -1538,12 +1538,12 @@
           },
           {
             "id": "T7",
-            "description": "Navigate to shelf C with the red box.",
+            "description": "Navigate to test_pedestal_6 with test_block_4.",
             "required_skills": [
               "navigate_to"
             ],
             "args": {
-              "location": "shelf_C"
+              "location": "test_pedestal_6"
             },
             "dependencies": [
               "T6"
@@ -1551,13 +1551,13 @@
           },
           {
             "id": "T8",
-            "description": "Place the red box on shelf C.",
+            "description": "Place test_block_4 on test_pedestal_6.",
             "required_skills": [
               "place"
             ],
             "args": {
-              "object": "red_box",
-              "location": "shelf_C"
+              "object": "test_block_4",
+              "location": "test_pedestal_6"
             },
             "dependencies": [
               "T7"
@@ -1568,35 +1568,35 @@
     },
     {
       "id": "plan_017",
-      "instruction": "Put the blue box from shelf B on the sorting table; then the robot arm should pick it up from the table and place it on shelf D.",
+      "instruction": "Put the box from pedestal 5 on the conveyor belt; then the robot arm should pick it up from the belt and place it on pedestal 8.",
       "output": {
         "reasoning": [
-          "The instruction moves one box in two legs: shelf B to the sorting table, then the sorting table to shelf D. Here the user also states the second pick explicitly.",
-          "After T4 the blue box lies on the sorting table, so the second leg starts by going to the table (T5) and picking the box up again (T6).",
+          "The instruction moves one box in two legs: pedestal 5 to the conveyor belt, then the conveyor belt to pedestal 8. Here the user also states the second pick explicitly.",
+          "After T4 the box lies on the conveyor belt, so the second leg starts by going to the belt (T5) and picking the box up again (T6).",
           "Naming 'the robot arm' does not change the plan: subtasks never name robots, and robots are assigned later.",
-          "T5 can start at once; only the second pick (T6) waits until the box has been placed on the table (T4). No timing words, so no temporal_constraints. Status ok."
+          "T5 can start at once; only the second pick (T6) waits until the box has been placed on the belt (T4). No timing words, so no temporal_constraints. Status ok."
         ],
         "status": "ok",
         "subtasks": [
           {
             "id": "T1",
-            "description": "Navigate to shelf B.",
+            "description": "Navigate to test_pedestal_5.",
             "required_skills": [
               "navigate_to"
             ],
             "args": {
-              "location": "shelf_B"
+              "location": "test_pedestal_5"
             },
             "dependencies": []
           },
           {
             "id": "T2",
-            "description": "Pick up the blue box from shelf B.",
+            "description": "Pick up test_block_5 from test_pedestal_5.",
             "required_skills": [
               "pick"
             ],
             "args": {
-              "object": "blue_box"
+              "object": "test_block_5"
             },
             "dependencies": [
               "T1"
@@ -1604,12 +1604,12 @@
           },
           {
             "id": "T3",
-            "description": "Navigate to the sorting table with the blue box.",
+            "description": "Navigate to the conveyor belt with test_block_5.",
             "required_skills": [
               "navigate_to"
             ],
             "args": {
-              "location": "sorting_table"
+              "location": "conveyor_belt"
             },
             "dependencies": [
               "T2"
@@ -1617,13 +1617,13 @@
           },
           {
             "id": "T4",
-            "description": "Place the blue box on the sorting table.",
+            "description": "Place test_block_5 on the conveyor belt.",
             "required_skills": [
               "place"
             ],
             "args": {
-              "object": "blue_box",
-              "location": "sorting_table"
+              "object": "test_block_5",
+              "location": "conveyor_belt"
             },
             "dependencies": [
               "T3"
@@ -1631,23 +1631,23 @@
           },
           {
             "id": "T5",
-            "description": "Navigate to the sorting table to collect the blue box for the second leg (can start at once).",
+            "description": "Navigate to the conveyor belt to collect test_block_5 for the second leg (can start at once).",
             "required_skills": [
               "navigate_to"
             ],
             "args": {
-              "location": "sorting_table"
+              "location": "conveyor_belt"
             },
             "dependencies": []
           },
           {
             "id": "T6",
-            "description": "Pick the blue box up again from the sorting table, after it has been placed there.",
+            "description": "Pick test_block_5 up again from the conveyor belt, after it has been placed there.",
             "required_skills": [
               "pick"
             ],
             "args": {
-              "object": "blue_box"
+              "object": "test_block_5"
             },
             "dependencies": [
               "T5",
@@ -1656,12 +1656,12 @@
           },
           {
             "id": "T7",
-            "description": "Navigate to shelf D with the blue box.",
+            "description": "Navigate to test_pedestal_8 with test_block_5.",
             "required_skills": [
               "navigate_to"
             ],
             "args": {
-              "location": "shelf_D"
+              "location": "test_pedestal_8"
             },
             "dependencies": [
               "T6"
@@ -1669,13 +1669,13 @@
           },
           {
             "id": "T8",
-            "description": "Place the blue box on shelf D.",
+            "description": "Place test_block_5 on test_pedestal_8.",
             "required_skills": [
               "place"
             ],
             "args": {
-              "object": "blue_box",
-              "location": "shelf_D"
+              "object": "test_block_5",
+              "location": "test_pedestal_8"
             },
             "dependencies": [
               "T7"
