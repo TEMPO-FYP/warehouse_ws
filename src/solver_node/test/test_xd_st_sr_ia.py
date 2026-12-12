@@ -10,6 +10,7 @@ from solver_node.world_model import load_nav_layers, WorldModel
 from solver_node.xd_jobs import Job
 from solver_node.xd_st_sr_ia import (
     evaluate_schedule,
+    InterferenceZone,
     SideConstraint,
     solve_xd_core,
     solve_xd_st_sr_ia,
@@ -260,6 +261,12 @@ def layers():
     return nav
 
 
+def _ramp_cfg(capacity):
+    return CostModelConfig(shared_resources={'resources': [
+        {'name': 'ramp', 'capacity': capacity,
+         'used_when': {'route_between_levels': ['ground', 'mezzanine']}}]})
+
+
 RAMP_FLEET = {'b1z1_1': _robot(speed=1.0), 'husky_ur5e_1': _robot(payload=5.0, speed=1.0)}
 
 
@@ -267,23 +274,26 @@ def test_two_ramp_jobs_exceed_capacity_one(layers):
     subtasks = (_delivery('A', 'shelf_g', 'box_g', 'ped_a')
                 + _delivery('B', 'shelf_g2', 'box_g2', 'ped_b', ['A4']))
     world = _ramp_world(layers, b1z1_on_mezzanine=False)
-    out = solve_xd_st_sr_ia(subtasks, RAMP_FLEET, world, CostModelConfig(ramp_capacity=1))
+    out = solve_xd_st_sr_ia(subtasks, RAMP_FLEET, world, _ramp_cfg(1))
     assert out.status == 'infeasible'
-    assert 'Ramp capacity 1 exceeded' in out.reason
-    relaxed = solve_xd_st_sr_ia(subtasks, RAMP_FLEET, world, CostModelConfig(ramp_capacity=0))
+    assert "capacity of 'ramp' (1) exceeded" in out.reason
+    assert 'must be reclassified' in out.reason
+    relaxed = solve_xd_st_sr_ia(subtasks, RAMP_FLEET, world, _ramp_cfg(2))
     assert relaxed.status == 'ok', relaxed.reason
+    assert relaxed.extras['side_constraints'] == []      # 2 jobs <= capacity 2: row skipped
 
 
 def test_robot_already_on_mezzanine_takes_the_mezzanine_job(layers):
     subtasks = (_delivery('A', 'ped_a', 'box_m', 'ped_b')
                 + _delivery('B', 'shelf_g', 'box_g', 'station_g', ['A4']))
     world = _ramp_world(layers, b1z1_on_mezzanine=True)
-    out = solve_xd_st_sr_ia(subtasks, RAMP_FLEET, world, CostModelConfig(ramp_capacity=1))
+    out = solve_xd_st_sr_ia(subtasks, RAMP_FLEET, world, _ramp_cfg(1))
     assert out.status == 'ok', out.reason
     robot = {st['id']: st['robot'] for st in out.subtasks}
     assert robot['A1'] == 'b1z1_1'
     assert robot['B1'] == 'husky_ur5e_1'
     assert out.extras['side_constraints'] == [{'name': 'ramp', 'bound': 1.0}]
+    assert robot['A1'] == 'b1z1_1'                       # avoids using the ramp at all
     assert math.isfinite(out.extras['makespan_s'])
 
 
@@ -408,3 +418,116 @@ def test_temporal_constraints_reach_the_output():
     assert {'p': 'A4', 'q': 'B4', 'kind': 'same_time'} in out.extras['timing_constraints']
     sched = {s['id']: s for s in out.extras['schedule']}
     assert sched['A4']['planned_start_s'] == pytest.approx(sched['B4']['planned_start_s'])
+
+
+# ------------------------------------------------------------- interference / conflicts
+def test_interference_delay_is_convex_piecewise():
+    zone = InterferenceZone('z', {}, [0, 15, 40])
+    assert [zone.delay(n) for n in range(0, 6)] == [0, 0, 15, 40, 65, 90]
+    for n in range(1, 6):
+        assert max(a * n + b for a, b in zone.pieces()) == pytest.approx(zone.delay(n))
+
+
+def test_interference_changes_assignment_and_makespan():
+    # 3 one-step jobs, 3 robots. Robot 2 is slow but its route avoids the zone.
+    jobs = _jobs(3, 1)
+    durations = [[[10], [10], [12]] for _ in range(3)]
+    zone = InterferenceZone('station', {j: (f'j{j}s0', (0, 1)) for j in range(3)}, [0, 20, 50])
+    plain = solve_xd_core(jobs, 3, durations, [])
+    assert plain.makespan == pytest.approx(12.0)
+    sol = solve_xd_core(jobs, 3, durations, [], interference=[zone])
+    # Robots 0 and 1 in the zone: 2 jobs -> +20 s each; robot 2 avoids it.
+    assert sol.status == 'ok'
+    assert sorted(sol.robot_of_job.values()) == [0, 1, 2]
+    assert sol.makespan == pytest.approx(30.0)
+    in_zone = [j for j, i in sol.robot_of_job.items() if i in (0, 1)]
+    for j in in_zone:
+        assert sol.finish[f'j{j}s0'] == pytest.approx(30.0)
+
+
+@pytest.mark.parametrize('seed', range(15))
+def test_interference_matches_brute_force(seed):
+    rng = random.Random(100 + seed)
+    n_robots = rng.randint(2, 4)
+    n_jobs = rng.randint(2, n_robots)
+    jobs = _jobs(n_jobs, 2)
+    durations = [[[float(rng.randint(1, 30)) for _ in range(2)] for _ in range(n_robots)]
+                 for _ in range(n_jobs)]
+    members = {j: (f'j{j}s{rng.randrange(2)}',
+                   tuple(i for i in range(n_robots) if rng.random() < 0.7))
+               for j in range(n_jobs)}
+    zone = InterferenceZone('z', members, [0, rng.randint(1, 20), rng.randint(25, 60)])
+    order = _order(jobs)
+    best = None
+    for robots in itertools.permutations(range(n_robots), n_jobs):
+        assign = {j.index: r for j, r in zip(jobs, robots)}
+        ev = evaluate_schedule(jobs, durations, [], order, assign, interference=[zone])
+        key = (round(ev.makespan, 6), round(ev.sum_finish, 6))
+        best = key if best is None or key < best else best
+    sol = solve_xd_core(jobs, n_robots, durations, [], order, interference=[zone])
+    assert sol.makespan == pytest.approx(best[0], abs=1e-4)
+    assert sol.sum_finish == pytest.approx(best[1], abs=1e-4)
+
+
+def _zone_world():
+    w = WorldModel()
+    w.positions.update({
+        'belt': (-4.0, 11.0), 'ped_1': (0.0, 0.0), 'b1': (0.0, 0.0),
+        'ped_2': (1.0, 0.0), 'b2': (1.0, 0.0), 'ped_3': (2.0, 0.0), 'b3': (2.0, 0.0),
+        'dock': (6.0, 0.0),
+    })
+    w.zone_members.update({'belt': 'conveyor_station'})
+    w.weights.update({'b1': 0.1, 'b2': 0.1, 'b3': 0.1})
+    for k, x in enumerate((0.0, 1.0, 2.0)):
+        w.set_robot_position(f'r{k + 1}', (x, -1.0))
+    return w
+
+
+def test_wrapper_reports_interference():
+    subtasks = (_delivery('A', 'ped_1', 'b1', 'belt') + _delivery('B', 'ped_2', 'b2', 'belt'))
+    fleet = {'r1': _robot(), 'r2': _robot()}
+    cfg = CostModelConfig(shared_resources={'interference_zones': [
+        {'name': 'station', 'visits_zone': 'conveyor_station', 'delay_s': [0, 15]}]})
+    out = solve_xd_st_sr_ia(subtasks, fleet, _zone_world(), cfg)
+    assert out.status == 'ok', out.reason
+    assert out.extras['interference'] == [
+        {'name': 'station', 'jobs_in_zone': 2, 'delay_per_job_s': 15.0}]
+    base = solve_xd_st_sr_ia(subtasks, fleet, _zone_world(),
+                             CostModelConfig(shared_resources={}))
+    assert out.extras['makespan_s'] == pytest.approx(base.extras['makespan_s'] + 15.0)
+
+
+def test_conflict_changes_the_assignment():
+    # Two jobs at the station; two big robots must not both work there.
+    subtasks = (_delivery('A', 'ped_1', 'b1', 'belt') + _delivery('B', 'ped_2', 'b2', 'belt'))
+    fleet = {'r1': dict(_robot(), robot_type='big'), 'r2': dict(_robot(), robot_type='big'),
+             'r3': dict(_robot(speed=0.5), robot_type='small')}
+    cfg = CostModelConfig(shared_resources={'conflicts': [
+        {'name': 'two_big', 'visits_zone': 'conveyor_station', 'robot_types': ['big']}]})
+    out = solve_xd_st_sr_ia(subtasks, fleet, _zone_world(), cfg)
+    assert out.status == 'ok', out.reason
+    used = {st['robot'] for st in out.subtasks}
+    assert 'r3' in used and len(used & {'r1', 'r2'}) == 1
+
+
+def test_unavoidable_conflict_requests_reclassification():
+    subtasks = (_delivery('A', 'ped_1', 'b1', 'belt') + _delivery('B', 'ped_2', 'b2', 'belt'))
+    fleet = {'r1': dict(_robot(), robot_type='big'), 'r2': dict(_robot(), robot_type='big')}
+    cfg = CostModelConfig(shared_resources={'conflicts': [
+        {'name': 'two_big', 'visits_zone': 'conveyor_station', 'robot_types': ['big']}]})
+    out = solve_xd_st_sr_ia(subtasks, fleet, _zone_world(), cfg)
+    assert out.status == 'infeasible'
+    assert "conflict 'two_big'" in out.reason and 'reclassified' in out.reason
+
+
+def test_world_zone_lookup_uses_membership_then_bounds():
+    w = WorldModel()
+    w.zone_bounds = {'mezz': {'x_min': -10, 'x_max': 0, 'y_min': 0, 'y_max': 10, 'z_min': 4.0},
+                     'ground': {'x_min': -10, 'x_max': 10, 'y_min': -10, 'y_max': 10}}
+    w.positions.update({'up': (-5.0, 5.0), 'down': (-5.0, 5.0), 'fix': (100.0, 0.0)})
+    w.heights.update({'up': 5.4, 'down': 0.1})
+    w.zone_members['fix'] = 'ground'
+    assert w.zone_of('up') == 'mezz'
+    assert w.zone_of('down') == 'ground'
+    assert w.zone_of('fix') == 'ground'
+    assert w.zone_of('nowhere') is None

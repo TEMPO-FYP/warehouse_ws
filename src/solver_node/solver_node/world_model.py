@@ -149,6 +149,8 @@ class WorldModel:
         self.heights: Dict[str, float] = {}
         self.weights: Dict[str, float] = {}
         self.robot_positions: Dict[str, Point] = {}
+        self.zone_members: Dict[str, str] = {}            # entity id -> zone id
+        self.zone_bounds: Dict[str, Dict[str, float]] = {}
         self.layers = layers  # warehouse_sim.nav_layers.NavLayers or None
 
     # ------------------------------------------------------------------ loading
@@ -173,14 +175,18 @@ class WorldModel:
         warehouse = scene_graph.get('warehouse', scene_graph)
         for zone_id, zone in (warehouse.get('zones', {}) or {}).items():
             self._add_point(zone_id, zone.get('centroid'))
+            if isinstance(zone.get('bounds'), dict):
+                self.zone_bounds[zone_id] = dict(zone['bounds'])
+            self.zone_members[zone_id] = zone_id
             for fixture in self._iter_fixtures(zone.get('fixtures')):
-                self._add_entity(fixture)
+                self._add_entity(fixture, zone_id)
             for obj in zone.get('free_objects', []) or []:
-                self._add_entity(obj)
+                self._add_entity(obj, zone_id)
             for aisle_id, aisle in (zone.get('aisles', {}) or {}).items():
                 self._add_point(aisle_id, aisle.get('centroid'))
+                self.zone_members[aisle_id] = zone_id
                 for fixture in self._iter_fixtures(aisle.get('fixtures')):
-                    self._add_entity(fixture)
+                    self._add_entity(fixture, zone_id)
 
     def add_objects_metadata(self, objects: Dict[str, Any]) -> None:
         """Overlay per-mission object metadata (``{id: {weight_kg, pose}}``)."""
@@ -212,6 +218,8 @@ class WorldModel:
         clone.heights = dict(self.heights)
         clone.weights = dict(self.weights)
         clone.robot_positions = dict(self.robot_positions)
+        clone.zone_members = dict(self.zone_members)
+        clone.zone_bounds = dict(self.zone_bounds)
         return clone
 
     # ------------------------------------------------------------------ queries
@@ -222,6 +230,25 @@ class WorldModel:
         if entity in self.robot_positions:
             return self.robot_positions[entity]
         return self.positions.get(entity)
+
+    def zone_of(self, entity: Optional[str]) -> Optional[str]:
+        """Zone an entity belongs to (scene-graph membership, else zone bounds)."""
+        if not entity:
+            return None
+        if entity in self.zone_members:
+            return self.zone_members[entity]
+        xy = self.position_of(entity)
+        if xy is None:
+            return None
+        z = self.heights.get(entity, 0.0)
+        for zone_id, b in self.zone_bounds.items():
+            if not (b.get('x_min', -math.inf) <= xy[0] <= b.get('x_max', math.inf)
+                    and b.get('y_min', -math.inf) <= xy[1] <= b.get('y_max', math.inf)):
+                continue
+            if 'z_min' in b and z < b['z_min']:
+                continue
+            return zone_id
+        return None
 
     def level_of(self, entity: Optional[str]) -> str:
         """Name of the floor an entity is on ('ground' when unknown)."""
@@ -259,9 +286,11 @@ class WorldModel:
             if z is not None:
                 self.heights.setdefault(entity_id, z)
 
-    def _add_entity(self, entity: Dict[str, Any]) -> None:
+    def _add_entity(self, entity: Dict[str, Any], zone_id: Optional[str] = None) -> None:
         eid = entity.get('id')
         self._add_point(eid, entity.get('pose'))
+        if eid and zone_id:
+            self.zone_members.setdefault(eid, zone_id)
         if eid and entity.get('weight_kg') is not None:
             try:
                 self.weights[eid] = float(entity['weight_kg'])
@@ -269,4 +298,4 @@ class WorldModel:
                 pass
         for child in entity.get('children', []) or []:
             if isinstance(child, dict):
-                self._add_entity(child)
+                self._add_entity(child, zone_id)

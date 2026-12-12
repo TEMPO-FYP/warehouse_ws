@@ -8,7 +8,7 @@ subclasses, and all 7 benchmark Chain-of-Thought exemplars into the LLM context.
 
 import json
 import os
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from llm_planner.config import get_knowledge_base_dir
 
@@ -45,7 +45,7 @@ You must follow these strict rules:
    - step_1_robot_model: Determine if robots are Single-Task (ST) or Multi-Task (MT). By TEMPO system formulation, all robots in the fleet are ST (capable of executing at most one subtask at any instant).
    - step_2_task_model: Determine if subtasks are Single-Robot (SR) or Multi-Robot (MR). Compare the weight of each object against the individual payload capacities of the qualified robots in the fleet. If any object weight strictly exceeds the maximum individual payload capacity of any single robot, moving it strictly requires a synchronized coalition of >= 2 robots -> MR. If all objects can be handled by an individual robot -> SR.
    - step_3_time_horizon: Determine if allocation is Instantaneous Assignment (IA) or Time-Extended Assignment (TA). If all independent task chains can be assigned concurrently to available qualified robots without multi-trip backlogs or capacity bottlenecks -> IA. If the number of independent chains exceeds available qualified robots or capacity bottlenecks force robots to plan sequential trips over time -> TA.
-   - step_4_dependency: Determine if task execution has No Dependencies (ND), In-Schedule Dependencies (ID), Cross-Schedule Dependencies (XD), or Complex Dependencies (CD). If independent subtask chains return to origin with zero cross-robot coupling -> ND. If a robot performs multi-stop routing tours where the visit order within that robot's schedule affects travel cost -> ID. If tasks are linked by inter-robot precedence constraints or multi-robot coalition synchronization, or a subtask carries temporal_constraints (same_time / within) linking two different objects' chains -> XD.
+   - step_4_dependency: Determine if task execution has No Dependencies (ND), In-Schedule Dependencies (ID), Cross-Schedule Dependencies (XD), or Complex Dependencies (CD). If independent subtask chains return to origin with zero cross-robot coupling -> ND. If a robot performs multi-stop routing tours where the visit order within that robot's schedule affects travel cost -> ID. If tasks are linked by inter-robot precedence constraints or multi-robot coalition synchronization, or a subtask carries temporal_constraints (same_time / within) linking two different objects' chains, or the shared_resources facts show a resource with exceeds_capacity = true or an interference zone with congested = true (robots compete for the environment) -> XD.
 
 2. The output subclass string must strictly be composed of the 4 axes values:
    subclass = "<dependency>[<robot_model>-<task_model>-<time_horizon>]"
@@ -129,6 +129,7 @@ def build_taxonomy_prompt(
     objects: Dict[str, Any],
     axes_data: Dict[str, Any] = None,
     exemplars: List[Dict[str, Any]] = None,
+    shared_resources: Optional[Dict[str, Any]] = None,
 ) -> str:
     """
     Assembles the complete taxonomy classification prompt including the full taxonomy
@@ -147,6 +148,8 @@ def build_taxonomy_prompt(
         "fleet": fleet,
         "objects": objects,
     }
+    if shared_resources:
+        candidate_input["shared_resources"] = shared_resources
 
     return f"""{axes_block}
 
@@ -157,7 +160,7 @@ Output ONLY raw JSON matching this structure:
 {TAXONOMY_OUTPUT_SCHEMA}
 
 === CANDIDATE MISSION TO CLASSIFY ===
-Analyze the following subtasks, robot fleet specifications, and object weights:
+Analyze the following subtasks, robot fleet specifications, object weights, and shared-resource facts (if present):
 {json.dumps(candidate_input, indent=2)}
 
 Perform the 4-step Chain of Thought and output ONLY the raw JSON classification:

@@ -58,8 +58,10 @@ class CostModelConfig:
     navigate_overhead_s: float = 5.0
     stationary_reach_m: float = 1.07   # bcr_arm max_reach_m (0.92) + controller tolerance
     default_speed_m_s: float = 1.0     # used when a robot spec has no speed
-    ramp_capacity: int = 1             # XD side row: max jobs using the ramp (<= 0 disables)
     milp_time_limit_s: float = 10.0    # per MILP solve (XD solvers)
+    # XD environment coupling (resources / conflicts / interference zones), as in
+    # llm_planner/knowledge_base/shared_resources.json. None = load that file.
+    shared_resources: Optional[Dict[str, Any]] = None
 
     def action_time(self, skill: str) -> float:
         """Return the fixed execution time of one atomic skill, excluding travel."""
@@ -81,6 +83,7 @@ class RobotSpec:
     payload_kg: Optional[float] = None  # None = unknown (no payload check)
     speed_m_s: Optional[float] = None
     active: bool = True
+    robot_type: str = ''
 
     def has_skill(self, skill: str) -> bool:
         return self.skills is None or skill in self.skills
@@ -147,6 +150,7 @@ def normalize_fleet(fleet: Any) -> List[RobotSpec]:
                 payload_kg=float(payload) if payload is not None else None,
                 speed_m_s=float(speed) if speed is not None else None,
                 active=status in ('active', 'ok', 'available', 'idle'),
+                robot_type=str(info.get('robot_type', '') or ''),
             ))
     elif isinstance(fleet, (list, tuple)):
         specs = [RobotSpec(robot_id=str(r)) for r in fleet]

@@ -209,6 +209,7 @@ class TaxonomyClassifier:
         subtasks: List[Dict[str, Any]],
         objects: Dict[str, Any],
         fleet: Optional[Dict[str, Any]] = None,
+        shared_resources: Optional[Dict[str, Any]] = None,
     ) -> TaxonomyClassificationResult:
         """
         Classifies a candidate subtask DAG into an iTax subclass using full in-context
@@ -223,6 +224,7 @@ class TaxonomyClassifier:
             objects=active_objects,
             axes_data=self.axes_data,
             exemplars=self.exemplars,
+            shared_resources=shared_resources,
         )
 
         messages: List[Dict[str, str]] = [
@@ -324,6 +326,7 @@ def classify_taxonomy(
     client: Optional[Any] = None,
     model: Optional[str] = None,
     max_retries: Optional[int] = None,
+    shared_resources: Optional[Dict[str, Any]] = None,
 ) -> TaxonomyClassificationResult:
     """
     Classifies a subtask DAG into an iTax subclass using a configured or cached classifier.
@@ -334,12 +337,14 @@ def classify_taxonomy(
             model=model,
             max_retries=max_retries if max_retries is not None else MAX_RETRIES,
         )
-        return classifier.classify(subtasks, objects=objects, fleet=fleet)
+        return classifier.classify(subtasks, objects=objects, fleet=fleet,
+                                   shared_resources=shared_resources)
 
     global _default_taxonomy_classifier
     if _default_taxonomy_classifier is None:
         _default_taxonomy_classifier = TaxonomyClassifier()
-    return _default_taxonomy_classifier.classify(subtasks, objects=objects, fleet=fleet)
+    return _default_taxonomy_classifier.classify(subtasks, objects=objects, fleet=fleet,
+                                                 shared_resources=shared_resources)
 
 
 if __name__ == "__main__":

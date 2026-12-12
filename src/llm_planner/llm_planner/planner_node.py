@@ -123,6 +123,7 @@ class LLMPlannerNode(Node):
             "taxonomy_cot": result.taxonomy_cot,
             "fleet": result.fleet,
             "objects": self._referenced_objects(result),
+            "shared_resources": getattr(result, "shared_resources", None) or {},
             "plan": result.plan,
             "errors": result.errors,
             "attempts": {

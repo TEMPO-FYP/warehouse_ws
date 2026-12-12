@@ -418,28 +418,6 @@ def solve_xd_core(
     return sol
 
 
-# --------------------------------------------------------------------------- resources
-def build_side_constraints(
-    jobs: Sequence[Job],
-    ramp_use: List[List[bool]],
-    cfg: CostModelConfig,
-) -> List[SideConstraint]:
-    """
-    Mazzola-Neebe side rows from the declared resources.
-
-    Ramp: ``r_ij = 1`` if robot ``i``'s route for job ``j`` changes floor; at
-    most ``cfg.ramp_capacity`` jobs may use the ramp (IA: over the whole mission).
-    """
-    capacity = int(cfg.ramp_capacity or 0)
-    if capacity <= 0:
-        return []
-    coeffs = {(j.index, i): 1.0
-              for j in jobs for i, uses in enumerate(ramp_use[j.index]) if uses}
-    if not coeffs:
-        return []
-    return [SideConstraint(name='ramp', coeffs=coeffs, bound=float(capacity))]
-
-
 # --------------------------------------------------------------------------- timing
 def build_timing_constraints(
     subtasks: List[Dict[str, Any]],
@@ -479,6 +457,45 @@ def build_timing_constraints(
     return rows, problems
 
 
+# --------------------------------------------------------------------------- reporting
+def _diagnose_side_rows(
+    jobs: Sequence[Job],
+    resource_rows: Sequence[SideConstraint],
+    conflict_rows: Sequence[SideConstraint],
+    solve,
+) -> str:
+    """Name the side rows that make the mission infeasible (leave-one-group-out)."""
+    if solve(()).status != 'ok':
+        return ''
+    label = {j.index: j.label for j in jobs}
+    culprits: List[str] = []
+    for res in resource_rows:
+        others = [r for r in resource_rows if r is not res] + list(conflict_rows)
+        if solve(others).status == 'ok':
+            users = sorted({label[j] for j, _ in res.coeffs})
+            culprits.append(
+                f"capacity of '{res.name}' ({int(res.bound)}) exceeded: jobs {users} need it; "
+                f"the jobs must use '{res.name}' one after another"
+            )
+    for name in sorted({c.name for c in conflict_rows}):
+        others = list(resource_rows) + [c for c in conflict_rows if c.name != name]
+        if solve(others).status == 'ok':
+            culprits.append(f"conflict '{name}' cannot be avoided at the same time")
+    if not culprits:
+        culprits.append('the shared-resource and conflict rows together exclude every plan')
+    return ('Shared resources block instantaneous assignment: ' + '; '.join(culprits)
+            + '. The mission is time-extended (TA) and must be reclassified.')
+
+
+def _zone_report(zone: InterferenceZone, sol: XdSolution) -> Dict[str, Any]:
+    users = [j for j, (_step, robots) in zone.jobs.items() if sol.robot_of_job.get(j) in robots]
+    return {
+        'name': zone.name,
+        'jobs_in_zone': len(users),
+        'delay_per_job_s': round(zone.delay(len(users)), 3),
+    }
+
+
 # --------------------------------------------------------------------------- wrapper
 def _job_reasons(job: Job, reasons: List[str]) -> str:
     why = '; '.join(sorted({r for r in reasons if r})) or 'no eligible robot'
@@ -497,7 +514,7 @@ def solve_xd_st_sr_ia(
     :param subtasks: Validated Stage 1 subtask list (robot-agnostic).
     :param fleet: ``fleet`` block of the ``/mission/plan`` envelope.
     :param world: Positions/weights; an empty model disables travel/payload terms.
-    :param cfg: Cost model parameters (also ``ramp_capacity``).
+    :param cfg: Cost model parameters (``shared_resources`` overrides the KB file).
     """
     world = world or WorldModel()
     cfg = cfg or CostModelConfig()
@@ -526,15 +543,11 @@ def solve_xd_st_sr_ia(
         )
         return outcome
 
-    durations: DurationTable = []
-    reasons: List[List[str]] = []
-    ramp_use: List[List[bool]] = []
-    for job in jobs:
-        steps = [subtask_durations(job.subtasks, r, world, cfg,
-                                   object_locations=split.object_locations) for r in robots]
-        durations.append([s.durations for s in steps])
-        reasons.append([s.reason for s in steps])
-        ramp_use.append([s.feasible and s.changes_level for s in steps])
+    walks = [[subtask_durations(job.subtasks, r, world, cfg,
+                                object_locations=split.object_locations) for r in robots]
+             for job in jobs]
+    durations: DurationTable = [[w.durations for w in row] for row in walks]
+    reasons: List[List[str]] = [[w.reason for w in row] for row in walks]
     outcome.cost_matrix = [
         [None if d is None else round(sum(d), 3) for d in row] for row in durations
     ]
@@ -551,23 +564,29 @@ def solve_xd_st_sr_ia(
         outcome.reason = 'Timing constraints cannot hold: ' + '; '.join(problems)
         return outcome
 
-    side = build_side_constraints(jobs, ramp_use, cfg)
-    sol = solve_xd_core(jobs, len(robots), durations, timing, split.order, side,
-                        time_limit_s=cfg.milp_time_limit_s)
+    from solver_node.xd_builders import (   # local import: the builders use this module
+        build_conflict_rows,
+        build_interference_zones,
+        build_resource_rows,
+        load_shared_resources,
+    )
+    spec = cfg.shared_resources if cfg.shared_resources is not None else load_shared_resources()
+    resource_rows = build_resource_rows(jobs, walks, world, spec)
+    conflict_rows = build_conflict_rows(jobs, robots, walks, world, spec)
+    zones = build_interference_zones(jobs, walks, world, spec)
+    side = resource_rows + conflict_rows
+
+    def solve(rows: Sequence[SideConstraint]) -> XdSolution:
+        return solve_xd_core(jobs, len(robots), durations, timing, split.order, rows,
+                             time_limit_s=cfg.milp_time_limit_s, interference=zones)
+
+    sol = solve(side)
     if sol.status != 'ok':
         outcome.status = 'infeasible' if sol.status == 'infeasible' else 'error'
         outcome.reason = 'No feasible XD[ST-SR-IA] assignment. ' + sol.message
         if sol.status == 'infeasible' and side:
-            relaxed = solve_xd_core(jobs, len(robots), durations, timing,
-                                    split.order, time_limit_s=cfg.milp_time_limit_s)
-            if relaxed.status == 'ok':
-                need = [job.label for job in jobs
-                        if all(ramp_use[job.index][i] for i in range(len(robots))
-                               if durations[job.index][i] is not None)]
-                outcome.reason = (
-                    f'Ramp capacity {cfg.ramp_capacity} exceeded: jobs {need} all '
-                    f'require the ramp for every eligible robot.'
-                )
+            outcome.reason = _diagnose_side_rows(jobs, resource_rows, conflict_rows, solve) \
+                or outcome.reason
         return outcome
 
     # ---- assignment output
@@ -616,8 +635,10 @@ def solve_xd_st_sr_ia(
             for tc in timing
         ],
         'side_constraints': [
-            {'name': sc.name, 'bound': sc.bound} for sc in side
-        ],
+            {'name': sc.name, 'bound': sc.bound} for sc in resource_rows
+        ] + ([{'name': name, 'pairs': sum(1 for c in conflict_rows if c.name == name)}
+              for name in sorted({c.name for c in conflict_rows})]),
+        'interference': [_zone_report(zone, sol) for zone in zones],
         'schedule': [
             {
                 'id': tid,

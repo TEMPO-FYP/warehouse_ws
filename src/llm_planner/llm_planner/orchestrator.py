@@ -59,6 +59,7 @@ class MissionPlanResult:
     axes: Optional[Dict[str, str]] = None
     taxonomy_cot: Optional[Dict[str, str]] = None
     fleet: Optional[Dict[str, Any]] = None
+    shared_resources: Optional[Dict[str, Any]] = None
     grounding_attempts: int = 1
     decomposition_attempts: int = 1
     taxonomy_attempts: int = 1
@@ -279,6 +280,21 @@ class MissionPlanner:
         )
         messages.append({"role": "user", "content": feedback})
 
+    @staticmethod
+    def _resource_facts(grounded_scene: Any, subtasks: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """Shared-resource facts for Stage 2 (empty if the scene graph is unavailable)."""
+        from llm_planner.resource_facts import compute_resource_facts
+        from llm_planner.scene_graph_grounder import load_scene_graph
+
+        try:
+            return compute_resource_facts(
+                subtasks,
+                load_scene_graph(),
+                objects_metadata=getattr(grounded_scene, "objects_metadata", None) or {},
+            )
+        except Exception:  # never block planning on optional facts
+            return {}
+
     def plan_and_classify(
         self,
         instruction: str,
@@ -317,6 +333,7 @@ class MissionPlanner:
         fleet_instances = load_fleet_instances()
         subtasks = decomp.plan.get("subtasks", [])
         active_objects = extract_objects_dict(grounded_scene, subtasks)
+        shared_resources = self._resource_facts(grounded_scene, subtasks)
 
         tax_result = classify_taxonomy(
             subtasks,
@@ -325,6 +342,7 @@ class MissionPlanner:
             client=self.client,
             model=self.model,
             max_retries=self.max_retries,
+            shared_resources=shared_resources,
         )
 
         combined_errors = list(decomp.errors) + list(tax_result.errors)
@@ -339,6 +357,7 @@ class MissionPlanner:
             axes=tax_result.axes,
             taxonomy_cot=tax_result.chain_of_thought,
             fleet=fleet_instances,
+            shared_resources=shared_resources,
             grounding_attempts=grounded_scene.turns_used,
             decomposition_attempts=decomp.attempts,
             taxonomy_attempts=tax_result.attempts,

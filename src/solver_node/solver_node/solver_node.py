@@ -21,6 +21,7 @@ from solver_node.world_model import (
     resolve_scene_graph_path,
     WorldModel,
 )
+from solver_node.xd_builders import load_shared_resources
 from solver_node.xd_st_sr_ia import solve_xd_st_sr_ia
 from std_msgs.msg import String
 from tf2_msgs.msg import TFMessage
@@ -68,7 +69,7 @@ class SolverNode(Node):
         self.declare_parameter('place_time_s', 25.0)
         self.declare_parameter('navigate_overhead_s', 5.0)
         self.declare_parameter('stationary_reach_m', 1.07)
-        self.declare_parameter('ramp_capacity', 1)
+        self.declare_parameter('shared_resources_path', '')
         self.declare_parameter('milp_time_limit_s', 10.0)
 
         p = self.get_parameter
@@ -77,7 +78,7 @@ class SolverNode(Node):
             place_time_s=float(p('place_time_s').value),
             navigate_overhead_s=float(p('navigate_overhead_s').value),
             stationary_reach_m=float(p('stationary_reach_m').value),
-            ramp_capacity=int(p('ramp_capacity').value),
+            shared_resources=load_shared_resources(str(p('shared_resources_path').value)),
             milp_time_limit_s=float(p('milp_time_limit_s').value),
         )
 
@@ -124,6 +125,10 @@ class SolverNode(Node):
             "  -> Publishing to:  '/mission/assigned_plan'\n"
             f"  -> Scene graph:   {scene_graph_path or 'NOT FOUND (travel costs disabled)'} "
             f'({len(self.base_world.positions)} entities)\n'
+            f"  -> Shared resources: {len(self.cost_cfg.shared_resources.get('resources', []))} "
+            f"resource(s), {len(self.cost_cfg.shared_resources.get('conflicts', []))} "
+            f"conflict(s), {len(self.cost_cfg.shared_resources.get('interference_zones', []))} "
+            f'interference zone(s)\n'
             f"  -> Routed solvers: {', '.join(sorted(SOLVER_REGISTRY))} "
             f'(others -> {NAIVE_METHOD})'
         )
