@@ -3,7 +3,7 @@ taxonomy_prompt_builder.py
 
 Builds the prompt and provides context for Stage 2: Taxonomy Classification.
 Injects the complete Korsah taxonomy axes definitions, criteria for all 7 target
-subclasses, and all 7 benchmark Chain-of-Thought exemplars into the LLM context.
+subclasses, and all benchmark Chain-of-Thought exemplars (at least one per subclass) into the LLM context.
 """
 
 import json
@@ -105,7 +105,7 @@ def build_axes_reference_block(axes_data: Dict[str, Any]) -> str:
 
 
 def build_exemplars_reference_block(exemplars: List[Dict[str, Any]]) -> str:
-    """Formats all 7 benchmark exemplars showing the 4-step Chain of Thought."""
+    """Formats all benchmark exemplars showing the 4-step Chain of Thought."""
     lines = ["=== REFERENCE BENCHMARK EXEMPLARS (1 PER SUBCLASS) ==="]
 
     for i, ex in enumerate(exemplars, 1):
@@ -133,7 +133,7 @@ def build_taxonomy_prompt(
 ) -> str:
     """
     Assembles the complete taxonomy classification prompt including the full taxonomy
-    definitions, all 7 benchmark exemplars, the output schema, and the candidate mission.
+    definitions, all benchmark exemplars, the output schema, and the candidate mission.
     """
     if axes_data is None:
         axes_data = load_taxonomy_axes()

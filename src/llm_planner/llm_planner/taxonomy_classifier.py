@@ -3,7 +3,7 @@ taxonomy_classifier.py
 
 Stage 2: Taxonomy Classification Module for TEMPO.
 Classifies a validated subtask DAG into one of the 7 target iTax subclasses
-using full in-context taxonomy definitions and 7 benchmark CoT exemplars,
+using full in-context taxonomy definitions and benchmark CoT exemplars (at least one per subclass),
 accompanied by automated consistency validation and retry handling.
 """
 
@@ -183,7 +183,7 @@ class TaxonomyClassificationResult:
 class TaxonomyClassifier:
     """
     Taxonomy classification orchestrator for TEMPO Stage 2.
-    Preloads and caches formal axes definitions and the 7 canonical CoT exemplars.
+    Preloads and caches formal axes definitions and the canonical CoT exemplars.
     """
 
     def __init__(

@@ -95,9 +95,15 @@ class TestTaxonomyKnowledgeBase(unittest.TestCase):
             "XD[ST-MR-TA]": ["plan_007"],
         }
 
+        # Handoff pair: same plan (plan_016), fleet of 2 vs 1 robot.
+        example_to_stage1_id = {
+            "tax_example_008": ["plan_016"],
+            "tax_example_009": ["plan_016"],
+        }
+
         for ex in stage2_data["examples"]:
             subclass = ex["output_classification"]["subclass"]
-            candidate_ids = subclass_to_stage1_id[subclass]
+            candidate_ids = example_to_stage1_id.get(ex["id"], subclass_to_stage1_id[subclass])
             expected_subtasks = None
             matched_id = None
             for cid in candidate_ids:
@@ -136,7 +142,7 @@ class TestTaxonomyKnowledgeBase(unittest.TestCase):
 
         self.assertIn("examples", data)
         examples = data["examples"]
-        self.assertEqual(len(examples), 7, "Must contain exactly 7 benchmark exemplars")
+        self.assertEqual(len(examples), 9, "Must contain exactly 9 benchmark exemplars")
 
         covered_subclasses = set()
         for ex in examples:

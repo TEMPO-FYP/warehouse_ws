@@ -95,7 +95,7 @@ class TestTaxonomyPromptBuilder(unittest.TestCase):
         self.assertIn("subclasses", axes_data)
 
         exemplars = load_taxonomy_exemplars()
-        self.assertEqual(len(exemplars), 7)
+        self.assertEqual(len(exemplars), 9)
 
         axes_block = build_axes_reference_block(axes_data)
         self.assertIn("AXES DEFINITIONS", axes_block)
@@ -103,7 +103,7 @@ class TestTaxonomyPromptBuilder(unittest.TestCase):
 
         exemplars_block = build_exemplars_reference_block(exemplars)
         self.assertIn("EXEMPLAR 1", exemplars_block)
-        self.assertIn("EXEMPLAR 7", exemplars_block)
+        self.assertIn("EXEMPLAR 9", exemplars_block)
 
         prompt = build_taxonomy_prompt(
             subtasks=[{"id": "T1", "description": "test"}],
