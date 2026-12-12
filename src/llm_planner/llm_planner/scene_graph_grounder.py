@@ -61,6 +61,12 @@ class GroundedSceneResult:
     action_history: List[Dict[str, Any]] = field(default_factory=list)
 
 
+# A collapsed zone lists its zone-level fixture IDs (not their objects) so the
+# agent can tell which zone holds a named fixture without guessing. Zones with
+# more fixtures than this show only the count.
+MAX_LISTED_FIXTURE_IDS = 15
+
+
 class SceneGraphNavigator:
     """
     Stateful view navigator over the 4-layer 3D Scene Graph.
@@ -233,9 +239,16 @@ class SceneGraphNavigator:
                     if summary.get("aisle_count")
                     else ""
                 )
+                fixture_ids = list((zdata.get("fixtures") or {}).keys())
+                if fixture_ids and len(fixture_ids) <= MAX_LISTED_FIXTURE_IDS:
+                    id_str = f" | Fixture IDs: {', '.join(fixture_ids)}"
+                elif fixture_ids:
+                    id_str = f" | Fixture IDs: {len(fixture_ids)} fixtures (expand the zone to list them)"
+                else:
+                    id_str = ""
                 lines.append(
                     f"  [COLLAPSED] Zone '{zone_id}': \"{zname}\" at centroid {centroid}{aisle_note}. "
-                    f"{zdata.get('description', '')} | Fixtures: {fix_str} | Objects: {obj_str}"
+                    f"{zdata.get('description', '')} | Fixtures: {fix_str}{id_str} | Objects: {obj_str}"
                 )
                 continue
 
@@ -499,6 +512,7 @@ Rules:
 - Output ONLY a JSON object with keys "action", "nodes" (list of node IDs), and "reasoning".
 - For "done", "nodes" can be empty [].
 - Never guess entity IDs; only expand nodes visible in the current scene graph.
+- A collapsed zone lists its "Fixture IDs". Use them to pick the zone that holds a named fixture (e.g. "pedestal 2" -> the zone listing test_pedestal_2). Do not infer a zone from fixture counts or from numbers alone.
 - Termination Condition: Nodes in [COLLAPSED] state show only aggregate summaries, not concrete object IDs. You must call "done" ONLY when all target objects and destination fixtures are fully expanded and explicitly visible as leaf nodes in the scene view. If a target object is stored inside a collapsed container or fixture, you must expand that fixture first to expose its object IDs before terminating.
 """
 

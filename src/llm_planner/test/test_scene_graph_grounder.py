@@ -74,8 +74,33 @@ class TestSceneGraphNavigator(unittest.TestCase):
         view = self.nav.render_scene_view()
         for zone in ("mezzanine", "conveyor_station", "south_floor", "north_floor"):
             self.assertIn(f"[COLLAPSED] Zone '{zone}'", view)
-        # Collapsed zones show summaries only, never concrete IDs
+        # Collapsed zones show summaries and fixture IDs, never object IDs
         self.assertNotIn("test_block_4", view)
+
+    def test_collapsed_zones_list_fixture_ids(self):
+        """Each collapsed zone names its fixtures, so the agent need not guess a zone."""
+        lines = {
+            line.split("'")[1]: line
+            for line in self.nav.render_scene_view().splitlines()
+            if "[COLLAPSED] Zone" in line
+        }
+        self.assertIn("Fixture IDs: test_pedestal_2, test_pedestal_7, test_pedestal_8",
+                      lines["north_floor"])
+        self.assertIn("Fixture IDs: test_pedestal_9, test_pedestal_10", lines["mezzanine"])
+        self.assertNotIn("test_pedestal_2", lines["mezzanine"])
+        self.assertIn("conveyor_belt", lines["conveyor_station"])
+
+    def test_large_zone_lists_fixture_count_only(self):
+        """Zones above MAX_LISTED_FIXTURE_IDS keep the view compact."""
+        from llm_planner import scene_graph_grounder as sgg
+        old = sgg.MAX_LISTED_FIXTURE_IDS
+        sgg.MAX_LISTED_FIXTURE_IDS = 2
+        try:
+            view = self.nav.render_scene_view()
+        finally:
+            sgg.MAX_LISTED_FIXTURE_IDS = old
+        self.assertIn("Fixture IDs: 5 fixtures (expand the zone to list them)", view)
+        self.assertIn("Fixture IDs: test_pedestal_9, test_pedestal_10", view)
 
     def test_expand_zone_exposes_fixtures(self):
         """Expanding south_floor lists its 5 pedestals (still collapsed)."""
