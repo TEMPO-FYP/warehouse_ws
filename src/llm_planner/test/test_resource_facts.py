@@ -75,6 +75,13 @@ def test_handoff_counts_each_leg_at_the_station():
     assert facts['interference_zones'][0]['congested'] is True
 
 
+
+def test_single_robot_handoff_is_not_congested():
+    subtasks = _delivery('A', 'ped_a', 'box_a', 'belt') + _delivery('B', 'belt', 'box_a', 'ped_b')
+    facts = compute_resource_facts(subtasks, SCENE, SPEC, robot_count=1)
+    assert facts['interference_zones'][0]['jobs_in_zone'] == 2
+    assert facts['interference_zones'][0]['congested'] is False
+
 def test_ramp_round_trip_needs_the_ramp_twice():
     # box_a goes up to the mezzanine and back down: two crossings of the ramp.
     subtasks = _delivery('A', 'ped_a', 'box_a', 'ped_up') + _delivery('B', 'ped_up', 'box_a',
@@ -82,6 +89,8 @@ def test_ramp_round_trip_needs_the_ramp_twice():
     facts = compute_resource_facts(subtasks, SCENE, SPEC)
     assert facts['resources'][0]['jobs_needing_it'] == 2
     assert facts['resources'][0]['exceeds_capacity'] is True
+    one = compute_resource_facts(subtasks, SCENE, SPEC, robot_count=1)
+    assert one['resources'][0]['exceeds_capacity'] is False
 
 def test_objects_metadata_zone_overrides_scene_lookup():
     subtasks = _delivery('A', 'ped_a', 'box_x', 'ped_up')
@@ -108,5 +117,6 @@ def test_prompt_includes_facts_only_when_given():
     assert '"shared_resources"' in with_facts
     assert json.dumps(facts['resources'][0]['name']) in with_facts
     without = build_taxonomy_prompt(subtasks, {}, {})
-    assert '"shared_resources"' not in without
+    # Exemplars may carry facts too; only the candidate adds one more occurrence.
+    assert with_facts.count('"shared_resources"') == without.count('"shared_resources"') + 1
     assert 'exceeds_capacity = true' in TAXONOMY_SYSTEM_PROMPT    # step-4 rule

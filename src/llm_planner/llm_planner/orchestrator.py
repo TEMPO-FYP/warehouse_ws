@@ -281,7 +281,16 @@ class MissionPlanner:
         messages.append({"role": "user", "content": feedback})
 
     @staticmethod
-    def _resource_facts(grounded_scene: Any, subtasks: List[Dict[str, Any]]) -> Dict[str, Any]:
+    def _carrier_count(fleet: Optional[Dict[str, Any]], fleet_instances: Dict[str, Any]) -> int:
+        """Robots that can pick and place (from the Stage 2 fleet if given, else the instances)."""
+        if fleet:
+            return sum(int(v.get("count", 0) or 0) for v in fleet.values()
+                       if "manipulation" in (v.get("capabilities") or []))
+        return sum(1 for v in fleet_instances.values() if "pick" in (v.get("skills") or []))
+
+    @staticmethod
+    def _resource_facts(grounded_scene: Any, subtasks: List[Dict[str, Any]],
+                        robot_count: Optional[int] = None) -> Dict[str, Any]:
         """Shared-resource facts for Stage 2 (empty if the scene graph is unavailable)."""
         from llm_planner.resource_facts import compute_resource_facts
         from llm_planner.scene_graph_grounder import load_scene_graph
@@ -291,6 +300,7 @@ class MissionPlanner:
                 subtasks,
                 load_scene_graph(),
                 objects_metadata=getattr(grounded_scene, "objects_metadata", None) or {},
+                robot_count=robot_count,
             )
         except Exception:  # never block planning on optional facts
             return {}
@@ -333,7 +343,8 @@ class MissionPlanner:
         fleet_instances = load_fleet_instances()
         subtasks = decomp.plan.get("subtasks", [])
         active_objects = extract_objects_dict(grounded_scene, subtasks)
-        shared_resources = self._resource_facts(grounded_scene, subtasks)
+        shared_resources = self._resource_facts(
+            grounded_scene, subtasks, self._carrier_count(fleet, fleet_instances))
 
         tax_result = classify_taxonomy(
             subtasks,

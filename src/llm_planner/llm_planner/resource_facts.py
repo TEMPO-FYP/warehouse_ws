@@ -123,11 +123,15 @@ def compute_resource_facts(
     scene_graph: Dict[str, Any],
     shared_resources: Optional[Dict[str, Any]] = None,
     objects_metadata: Optional[Dict[str, Any]] = None,
+    robot_count: Optional[int] = None,
 ) -> Dict[str, Any]:
     """
     Counts, for every declared shared resource, conflict and interference zone,
     how many legs (jobs) of this mission need it. A leg ends at each place of an
     object, so a handoff counts as two jobs, as in the solver's job split.
+    The flags compare at most ``robot_count`` jobs (the robots able to carry):
+    one robot cannot contend with itself, so with a single robot nothing is
+    congested or over capacity even if its legs visit the zone twice.
     """
     spec = shared_resources if shared_resources is not None else load_shared_resources()
     zone_of = build_zone_index(scene_graph)
@@ -136,6 +140,9 @@ def compute_resource_facts(
 
     def in_zone(zone: str) -> int:
         return sum(1 for c in carries if zone in (c["source"], c["destination"]))
+
+    def contending(n: int) -> int:
+        return n if robot_count is None else min(n, robot_count)
 
     def crossing(levels: List[str]) -> int:
         count = 0
@@ -160,7 +167,7 @@ def compute_resource_facts(
             "name": res.get("name"),
             "capacity": capacity,
             "jobs_needing_it": needing,
-            "exceeds_capacity": capacity > 0 and needing > capacity,
+            "exceeds_capacity": capacity > 0 and contending(needing) > capacity,
         })
     for zone in spec.get("interference_zones", []) or []:
         n = in_zone(zone.get("visits_zone", ""))
@@ -168,7 +175,7 @@ def compute_resource_facts(
             "name": zone.get("name"),
             "zone": zone.get("visits_zone"),
             "jobs_in_zone": n,
-            "congested": n >= 2,
+            "congested": contending(n) >= 2,
         })
     for conflict in spec.get("conflicts", []) or []:
         facts["conflicts"].append({

@@ -1189,13 +1189,32 @@
           "test_block_4": {
             "weight_kg": 0.08
           }
+        },
+        "shared_resources": {
+          "resources": [
+            {
+              "name": "ramp",
+              "capacity": 1,
+              "jobs_needing_it": 0,
+              "exceeds_capacity": false
+            }
+          ],
+          "interference_zones": [
+            {
+              "name": "conveyor_station",
+              "zone": "conveyor_station",
+              "jobs_in_zone": 2,
+              "congested": true
+            }
+          ],
+          "conflicts": []
         }
       },
       "chain_of_thought": {
         "step_1_robot_model": "Each mobile robot executes one subtask at a time -> ST.",
         "step_2_task_model": "The box (0.08 kg) is within each robot's payload capacity (10.0 kg and 5.0 kg), so every subtask needs only one robot -> SR.",
-        "step_3_time_horizon": "The box is moved in two legs: T1-T4 carries it from pedestal 4 to the conveyor belt, and T5-T8 carries it from the belt to pedestal 6. Summing the counts over all robot types gives 1 legged_manipulator + 1 wheeled_manipulator = 2 qualified robots, so each leg can be given to its own robot right now, with no backlog -> IA.",
-        "step_4_dependency": "The second leg's pick (T6) depends on the first leg's place (T4). With one leg on each robot, the robot doing T5-T8 must wait until the other robot has put the box on the belt: an inter-robot precedence that couples their schedules -> XD. This is not ID: no single robot's route order is involved."
+        "step_3_time_horizon": "The box is moved in two legs: T1-T4 carries it from pedestal 4 to the conveyor belt, and T5-T8 carries it from the belt to pedestal 6. Summing the counts over all robot types gives 1 legged_manipulator + 1 wheeled_manipulator = 2 qualified robots, so each leg can be given to its own robot right now, with no backlog -> IA. The congested conveyor_station is a shared-environment fact: it adds a dependency (step 4) but does not create a backlog, so it does not make the assignment time-extended.",
+        "step_4_dependency": "The second leg's pick (T6) depends on the first leg's place (T4). With one leg on each robot, the robot doing T5-T8 must wait until the other robot has put the box on the belt: an inter-robot precedence that couples their schedules. The shared_resources facts also show conveyor_station congested = true (both robots work at the belt) -> XD. This is not ID: no single robot's route order is involved."
       },
       "output_classification": {
         "axes": {
@@ -1340,13 +1359,32 @@
           "test_block_4": {
             "weight_kg": 0.08
           }
+        },
+        "shared_resources": {
+          "resources": [
+            {
+              "name": "ramp",
+              "capacity": 1,
+              "jobs_needing_it": 0,
+              "exceeds_capacity": false
+            }
+          ],
+          "interference_zones": [
+            {
+              "name": "conveyor_station",
+              "zone": "conveyor_station",
+              "jobs_in_zone": 2,
+              "congested": false
+            }
+          ],
+          "conflicts": []
         }
       },
       "chain_of_thought": {
         "step_1_robot_model": "The single mobile robot executes one subtask at a time -> ST.",
         "step_2_task_model": "The box (0.08 kg) is within the legged_manipulator's payload capacity (10.0 kg) -> SR.",
         "step_3_time_horizon": "The box is moved in two legs: T1-T4 carries it from pedestal 4 to the conveyor belt, and T5-T8 carries it from the belt to pedestal 6. Summing the counts over all robot types gives 1 legged_manipulator + 0 wheeled_manipulator = 1 qualified robot, so that robot must do both legs one after the other; its work is planned over time -> TA.",
-        "step_4_dependency": "Because the same robot does both legs, the dependency of T6 on T4 lies inside its own schedule: it places the box on the belt and later picks it up again in its own itinerary. No other robot is involved -> ID."
+        "step_4_dependency": "Because the same robot does both legs, the dependency of T6 on T4 lies inside its own schedule: it places the box on the belt and later picks it up again in its own itinerary. No other robot is involved -> ID. The shared_resources facts show conveyor_station congested = false: both legs at the belt belong to the same robot, which cannot contend with itself, so there is no cross-schedule coupling."
       },
       "output_classification": {
         "axes": {
