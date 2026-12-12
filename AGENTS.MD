@@ -258,7 +258,7 @@ Receives the validated, taxonomy-classified DAG on `/mission/plan` and allocates
 - **[solver_node.py](file:///home/taha/Desktop/FYP/warehouse_ws/src/solver_node/solver_node/solver_node.py)** (`SolverNode`):
   - Subscribes to `/mission/plan` (`std_msgs/String`) and `/world/<world_name>/pose/info` (`tf2_msgs/TFMessage`, live robot poses mapped via `robot_controllers/config/controller_config.yaml` `gazebo_model_name`); publishes `/mission/assigned_plan` (`std_msgs/String`).
   - Validates the incoming envelope (`status == "ok"`, non-empty `subtasks`), then **deterministically routes on `itax_subclass`** through `SOLVER_REGISTRY`. Subclasses without a dedicated solver yet fall back to `naive_chain_allocation` (with a warning).
-  - Parameters: `world_name` (`default`), `scene_graph_path`, `controller_config_path`, `robot_start_poses_json` (fallback poses = bringup spawn defaults), `pick_time_s` (30), `place_time_s` (25), `navigate_overhead_s` (5), `stationary_reach_m` (1.07).
+  - Parameters: `world_name` (`default`), `scene_graph_path`, `controller_config_path`, `robot_start_poses_json` (fallback poses = bringup spawn defaults), `pick_time_s` (30), `place_time_s` (25), `navigate_overhead_s` (5), `stationary_reach_m` (1.07), `ramp_capacity` (1; XD side row, `<= 0` disables), `milp_time_limit_s` (10).
   - If a solver returns `infeasible`, the envelope is still published with `output.status == "infeasible"` and `output.reason`; `dispatcher_node` ignores non-`ok` plans (hook for replanning/reclassification).
 - **[hungarian.py](file:///home/taha/Desktop/FYP/warehouse_ws/src/solver_node/solver_node/hungarian.py)**: From-scratch Hungarian / Kuhn-Munkres LSAP (`solve_assignment`), O(n²m) shortest-augmenting-path form with dual potentials (equivalent to row/column reduction + minimum line cover). Supports rectangular matrices and forbidden pairs (`inf`/`None`, big-M), and reports `feasible = False` when no complete matching avoids forbidden pairs.
 - **[lsap_solver.py](file:///home/taha/Desktop/FYP/warehouse_ws/src/solver_node/solver_node/lsap_solver.py)** — **`ND[ST-SR-IA]` solver** (`solve_nd_st_sr_ia`, `solver_method: "hungarian_lsap"`):
@@ -266,10 +266,18 @@ Receives the validated, taxonomy-classified DAG on `/mission/plan` and allocates
   - **Cost** `C[chain][robot]` = estimated completion time (s) = Euclidean travel along the chain's waypoints from the robot's current pose / `speed_m_s` + fixed `pick`/`place`/`navigate_to` durations.
   - **Forbidden pairs** (`inf`): robot missing a required skill, picked object `weight_kg > payload_capacity_kg`, robot `status` not active, or stationary arm (`speed_m_s == 0` / no `navigate_to`) with a pick/place target beyond `stationary_reach_m`.
   - Returns `infeasible` if `#chains > #robots` (violates `IA` → must be reclassified) or no feasible one-to-one matching exists.
+  - Per-step durations come from `subtask_durations` (shared with the XD solver); `chain_cost` is their sum.
+- **[xd_jobs.py](file:///home/taha/Desktop/FYP/warehouse_ws/src/solver_node/solver_node/xd_jobs.py)** — job splitter for XD (`split_jobs`): a **job** is a carry chain (`pick(X)`/`place(X)` plus the `navigate_to` steps leading to them); DAG edges between different jobs become **cross edges** (precedence). Rejects re-handled objects, places without picks, and cycles (`JobSplitError`). Do **not** use `extract_task_chains` for XD — it merges precedence-linked jobs into one chain.
+- **[xd_st_sr_ia.py](file:///home/taha/Desktop/FYP/warehouse_ws/src/solver_node/solver_node/xd_st_sr_ia.py)** — **`XD[ST-SR-IA]` solver** (`solve_xd_st_sr_ia`, `solver_method: "milp_highs_makespan"`):
+  - Mazzola–Neebe APSC core (x_ij, ≤1 job per robot, side rows Σ r_ijk x_ij ≤ b_k) plus subtask start times S_s with in-job order and cross-edge precedence rows (S_q ≥ S_p + Σ_i d_ip x_i,job(p)); linear because exactly one x_ij per job is 1.
+  - Objective: lexicographic — minimise makespan, then total job finish time (two HiGHS solves via `scipy.optimize.milp`).
+  - Side rows: ramp capacity (`r_ij = 1` if robot i's route for job j changes floor). Under IA this is a whole-mission limit, not a time window.
+  - Reported times come from an earliest-start forward pass (`evaluate_schedule`), not raw MILP S values. Each job's in-job order is added to the output subtasks' `dependencies`.
+  - Returns `infeasible` if `#jobs > #robots` (TA → reclassify), a job has no eligible robot, the carry chains are malformed, or the ramp capacity is exceeded.
 - **[world_model.py](file:///home/taha/Desktop/FYP/warehouse_ws/src/solver_node/solver_node/world_model.py)** (`WorldModel`): Planar positions for zones/aisles/fixtures/objects from `warehouse_scene_graph.json`, overlaid with the envelope's `objects` block (Stage 0 ground-truth `weight_kg` + `pose`) and live robot poses.
 - **[naive_solver.py](file:///home/taha/Desktop/FYP/warehouse_ws/src/solver_node/solver_node/naive_solver.py)**:
   - Baseline allocator (`allocate_subtasks`): assigns each weakly connected chain to a robot round-robin over `fleet_robots` (default `['b1z1_1']`). Used for subclasses not yet in `SOLVER_REGISTRY`.
-  - **Active Development Area**: Remaining dedicated solvers to register (Cloned-Agent LSAP for `ND[ST-SR-TA]`, VRP/m-TSP/GAP for `ID[ST-SR-TA]`, APSC ILP for `XD[ST-SR-IA]`, Precedence-Constrained m-TSP/MILP for `XD[ST-SR-TA]`, Set Partitioning for `XD[ST-MR-IA]`, and CFSTP MILP for `XD[ST-MR-TA]`).
+  - **Active Development Area**: Remaining dedicated solvers to register (Cloned-Agent LSAP for `ND[ST-SR-TA]`, VRP/m-TSP/GAP for `ID[ST-SR-TA]`, Precedence-Constrained m-TSP/MILP for `XD[ST-SR-TA]`, Set Partitioning for `XD[ST-MR-IA]`, and CFSTP MILP for `XD[ST-MR-TA]`).
 
 ---
 
@@ -440,7 +448,7 @@ All mission pipeline topic payloads use `std_msgs/msg/String` containing UTF-8 J
   "itax_subclass": "ND[ST-SR-IA]",
   "output": {
     "status": "ok",                       // "infeasible" | "error" -> also carries "reason"
-    "solver_method": "hungarian_lsap",    // or "naive_chain_allocation" for unrouted subclasses
+    "solver_method": "hungarian_lsap",    // "milp_highs_makespan" (XD[ST-SR-IA]) or "naive_chain_allocation" for unrouted subclasses
     "assignment": [
       { "task_index": 0, "subtask_ids": ["T1", "T2"], "robot": "b1z1_1", "estimated_cost_s": 61.4 }
     ],
@@ -458,6 +466,7 @@ All mission pipeline topic payloads use `std_msgs/msg/String` containing UTF-8 J
   }
 }
 ```
+For `XD[ST-SR-IA]`, `output` additionally carries `objective`, `makespan_s` (= `total_cost`), `sum_job_finish_s`, `optimal`, `cross_edges` (`[[p, q], ...]`), `side_constraints`, and `schedule` (`[{id, robot, job_index, planned_start_s, planned_finish_s}]`); `assignment` entries add `job_index`, `objects`, `estimated_finish_s`; `cost_matrix.rows` are `job_<i>(<object>)` labels.
 
 ### 5.3 `/mission/subtask` (Published by `dispatcher_node`, Subscribed by `robot_controllers`)
 ```json

@@ -1,0 +1,280 @@
+"""Unit tests for the XD[ST-SR-IA] MILP allocator (precedence + ramp side rows)."""
+
+import itertools
+import math
+import random
+
+import pytest
+from solver_node.lsap_solver import CostModelConfig
+from solver_node.world_model import load_nav_layers, WorldModel
+from solver_node.xd_jobs import Job
+from solver_node.xd_st_sr_ia import (
+    evaluate_schedule,
+    SideConstraint,
+    solve_xd_core,
+    solve_xd_st_sr_ia,
+)
+
+MANIP = ['navigate_to', 'pick', 'place']
+
+
+def _robot(skills=MANIP, payload=10.0, speed=1.0):
+    return {'skills': skills, 'specs': {'payload_capacity_kg': payload, 'speed_m_s': speed}}
+
+
+def _st(tid, skill, deps=(), **args):
+    return {'id': tid, 'required_skills': [skill], 'args': args, 'dependencies': list(deps)}
+
+
+def _delivery(prefix, shelf, obj, dest, place_deps=()):
+    return [
+        _st(f'{prefix}1', 'navigate_to', location=shelf),
+        _st(f'{prefix}2', 'pick', [f'{prefix}1'], object=obj),
+        _st(f'{prefix}3', 'navigate_to', [f'{prefix}2'], location=dest),
+        _st(f'{prefix}4', 'place', [f'{prefix}3', *place_deps], object=obj, location=dest),
+    ]
+
+
+def _jobs(n_jobs, steps_per_job):
+    return [Job(j, [{'id': f'j{j}s{k}'} for k in range(steps_per_job)]) for j in range(n_jobs)]
+
+
+def _order(jobs):
+    """Round-robin interleaving: a valid topological order when cross edges go forward."""
+    longest = max(len(j.subtasks) for j in jobs)
+    return [j.subtask_ids[k] for k in range(longest) for j in jobs if k < len(j.subtasks)]
+
+
+def _brute_force(jobs, n_robots, durations, cross, order, side=()):
+    best = None
+    for robots in itertools.permutations(range(n_robots), len(jobs)):
+        if any(durations[j.index][r] is None for j, r in zip(jobs, robots)):
+            continue
+        assign = {j.index: r for j, r in zip(jobs, robots)}
+        if any(sum(v for (jj, ii), v in sc.coeffs.items() if assign.get(jj) == ii) > sc.bound
+               for sc in side):
+            continue
+        sol = evaluate_schedule(jobs, durations, cross, order, assign)
+        key = (round(sol.makespan, 6), round(sol.sum_finish, 6))
+        best = key if best is None or key < best else best
+    return best
+
+
+# --------------------------------------------------------------------------- core
+def test_red_blue_toy_picks_the_precedence_aware_plan():
+    # Arrive-ready-to-place times: A-red 20, A-blue 2, B-red 25, B-blue 24; place 25 s.
+    # Blue may only be placed after red. Hungarian would pick A->blue (27 "cost", M = 75).
+    jobs = _jobs(2, 2)                          # job 0 = red, job 1 = blue
+    durations = [[[20, 25], [25, 25]],
+                 [[2, 25], [24, 25]]]
+    cross = [('j0s1', 'j1s1')]
+    sol = solve_xd_core(jobs, 2, durations, cross, _order(jobs))
+    assert sol.status == 'ok'
+    assert sol.robot_of_job == {0: 0, 1: 1}
+    assert sol.makespan == pytest.approx(70.0)
+    assert sol.start['j1s1'] == pytest.approx(45.0)     # blue waits for red to finish
+    assert sol.start['j1s0'] == pytest.approx(0.0)      # ...but its earlier steps do not
+    assert sol.optimal
+
+
+def test_without_cross_edges_it_is_a_bottleneck_assignment():
+    jobs = _jobs(2, 1)
+    durations = [[[10], [30]],
+                 [[50], [55]]]
+    sol = solve_xd_core(jobs, 2, durations, [], _order(jobs))
+    # Sum-optimal would be A->0, B->1 (65); makespan-optimal is A->1, B->0 (M = 50).
+    assert sol.robot_of_job == {0: 1, 1: 0}
+    assert sol.makespan == pytest.approx(50.0)
+
+
+def test_tie_on_makespan_is_broken_by_total_finish_time():
+    jobs = _jobs(2, 1)
+    durations = [[[70], None, None],            # job 0 must go to robot 0 (bottleneck)
+                 [None, [10], [60]]]            # job 1: robot 1 or 2, both under 70
+    sol = solve_xd_core(jobs, 3, durations, [], _order(jobs))
+    assert sol.robot_of_job == {0: 0, 1: 1}
+    assert sol.sum_finish == pytest.approx(80.0)
+
+
+def test_forbidden_pairs_are_never_used():
+    jobs = _jobs(2, 1)
+    durations = [[None, [100]],
+                 [[1], [1]]]
+    sol = solve_xd_core(jobs, 2, durations, [], _order(jobs))
+    assert sol.robot_of_job == {0: 1, 1: 0}
+
+
+def test_side_constraint_overrides_the_fastest_plan():
+    jobs = _jobs(2, 1)
+    durations = [[[10], [40]],
+                 [[40], [10]]]
+    side = [SideConstraint('no_r0_on_job0', {(0, 0): 1.0}, 0.0)]
+    sol = solve_xd_core(jobs, 2, durations, [], _order(jobs), side)
+    assert sol.robot_of_job == {0: 1, 1: 0}
+    assert sol.makespan == pytest.approx(40.0)
+
+
+def test_infeasible_side_constraints_are_reported():
+    jobs = _jobs(2, 1)
+    durations = [[[1], [1]], [[1], [1]]]
+    side = [SideConstraint('cap', {(j, i): 1.0 for j in range(2) for i in range(2)}, 1.0)]
+    sol = solve_xd_core(jobs, 2, durations, [], _order(jobs), side)
+    assert sol.status == 'infeasible'
+
+
+@pytest.mark.parametrize('seed', range(30))
+def test_matches_brute_force_on_random_instances(seed):
+    rng = random.Random(seed)
+    n_robots = rng.randint(1, 4)
+    n_jobs = rng.randint(1, min(3, n_robots))
+    steps = rng.randint(1, 3)
+    jobs = _jobs(n_jobs, steps)
+    durations = [[None if rng.random() < 0.15 else
+                  [float(rng.randint(1, 40)) for _ in range(steps)]
+                  for _ in range(n_robots)] for _ in range(n_jobs)]
+    order = _order(jobs)
+    rank = {t: k for k, t in enumerate(order)}
+    cross = []
+    for a in range(n_jobs):
+        for b in range(n_jobs):
+            if a != b and rng.random() < 0.4:
+                p = jobs[a].subtask_ids[rng.randrange(steps)]
+                q = jobs[b].subtask_ids[rng.randrange(steps)]
+                if rank[p] < rank[q]:
+                    cross.append((p, q))
+    side = []
+    if rng.random() < 0.5:
+        coeffs = {(j, i): 1.0 for j in range(n_jobs) for i in range(n_robots)
+                  if rng.random() < 0.5}
+        side = [SideConstraint('k', coeffs, float(rng.randint(0, n_jobs)))]
+
+    expected = _brute_force(jobs, n_robots, durations, cross, order, side)
+    sol = solve_xd_core(jobs, n_robots, durations, cross, order, side)
+    if expected is None:
+        assert sol.status == 'infeasible'
+    else:
+        assert sol.status == 'ok'
+        assert sol.makespan == pytest.approx(expected[0], abs=1e-4)
+        assert sol.sum_finish == pytest.approx(expected[1], abs=1e-4)
+
+
+# --------------------------------------------------------------------------- wrapper
+def _flat_world():
+    w = WorldModel()
+    w.positions.update({
+        'shelf_n': (0.0, 10.0), 'box_n': (0.0, 10.0),
+        'shelf_s': (0.0, -10.0), 'box_s': (0.0, -10.0),
+        'heavy': (0.0, -10.0), 'station': (0.0, 0.0),
+    })
+    w.weights.update({'box_n': 2.0, 'box_s': 2.0, 'heavy': 50.0})
+    w.set_robot_position('r1', (0.0, 8.0))
+    w.set_robot_position('r2', (0.0, -8.0))
+    return w
+
+
+def test_exemplar_004_style_mission_end_to_end():
+    subtasks = (_delivery('A', 'shelf_n', 'box_n', 'station')
+                + _delivery('B', 'shelf_s', 'box_s', 'station', ['A4']))
+    fleet = {'r1': _robot(), 'r2': _robot()}
+    out = solve_xd_st_sr_ia(subtasks, fleet, _flat_world())
+    assert out.status == 'ok', out.reason
+    robot = {st['id']: st['robot'] for st in out.subtasks}
+    assert {robot[f'A{k}'] for k in range(1, 5)} == {'r1'}
+    assert {robot[f'B{k}'] for k in range(1, 5)} == {'r2'}
+    # r1: 2+5 nav, 30 pick, 10+5 nav, 25 place = 77; r2 waits for A4 -> 77 + 25.
+    assert out.extras['makespan_s'] == pytest.approx(102.0)
+    assert out.total_cost == pytest.approx(102.0)
+    assert out.extras['cross_edges'] == [['A4', 'B4']]
+    sched = {s['id']: s for s in out.extras['schedule']}
+    assert sched['B4']['planned_start_s'] == pytest.approx(77.0)
+    assert sched['B1']['planned_start_s'] == pytest.approx(0.0)
+    assert out.cost_matrix_rows == ['job_0(box_n)', 'job_1(box_s)']
+    assert out.solver_method == 'milp_highs_makespan'
+
+
+def test_in_job_order_is_written_into_dependencies():
+    # A3 does not depend on A2 here (A4 needs both), but one robot runs A1..A4 in order.
+    subtasks = _delivery('A', 'shelf_n', 'box_n', 'station')
+    subtasks[2]['dependencies'] = ['A1']
+    subtasks[3]['dependencies'] = ['A2', 'A3']
+    out = solve_xd_st_sr_ia(subtasks, {'r1': _robot()}, _flat_world())
+    deps = {st['id']: st['dependencies'] for st in out.subtasks}
+    assert 'A2' in deps['A3']
+    assert subtasks[2]['dependencies'] == ['A1']        # input left untouched
+
+
+def test_more_jobs_than_robots_requests_reclassification():
+    subtasks = (_delivery('A', 'shelf_n', 'box_n', 'station')
+                + _delivery('B', 'shelf_s', 'box_s', 'station', ['A4']))
+    out = solve_xd_st_sr_ia(subtasks, {'r1': _robot()}, _flat_world())
+    assert out.status == 'infeasible'
+    assert 'reclassified' in out.reason
+
+
+def test_job_without_eligible_robot_is_named():
+    subtasks = _delivery('A', 'shelf_s', 'heavy', 'station')
+    out = solve_xd_st_sr_ia(subtasks, {'r1': _robot(), 'r2': _robot()}, _flat_world())
+    assert out.status == 'infeasible'
+    assert 'job_0(heavy)' in out.reason and 'payload' in out.reason
+
+
+def test_malformed_carry_is_reported():
+    subtasks = [_st('A1', 'place', object='ghost', location='station')]
+    out = solve_xd_st_sr_ia(subtasks, {'r1': _robot()}, _flat_world())
+    assert out.status == 'infeasible'
+    assert 'never picked' in out.reason
+
+
+# --------------------------------------------------------------------------- ramp (Mazzola row)
+def _ramp_world(layers, b1z1_on_mezzanine):
+    w = WorldModel(layers)
+    w.positions.update({
+        'ped_a': (-24.0, 20.0), 'ped_b': (-16.5, 16.0),          # mezzanine pedestals
+        'box_m': (-24.0, 20.0),
+        'shelf_g': (-10.0, 5.0), 'box_g': (-10.0, 5.0),          # ground floor
+        'shelf_g2': (-6.0, 5.0), 'box_g2': (-6.0, 5.0),
+        'station_g': (-4.0, 0.0),
+    })
+    w.heights.update({'ped_a': 5.43, 'ped_b': 5.43, 'box_m': 5.81})
+    w.weights.update({'box_m': 0.1, 'box_g': 0.1, 'box_g2': 0.1})
+    w.set_robot_position('husky_ur5e_1', (-8.0, 3.0), 0.13)
+    if b1z1_on_mezzanine:
+        w.set_robot_position('b1z1_1', (-28.0, 26.0), 5.5)
+    else:
+        w.set_robot_position('b1z1_1', (-6.0, 3.0), 0.13)
+    return w
+
+
+@pytest.fixture
+def layers():
+    nav = load_nav_layers()
+    if nav is None:
+        pytest.skip('warehouse_sim navigation layers not installed')
+    return nav
+
+
+RAMP_FLEET = {'b1z1_1': _robot(speed=1.0), 'husky_ur5e_1': _robot(payload=5.0, speed=1.0)}
+
+
+def test_two_ramp_jobs_exceed_capacity_one(layers):
+    subtasks = (_delivery('A', 'shelf_g', 'box_g', 'ped_a')
+                + _delivery('B', 'shelf_g2', 'box_g2', 'ped_b', ['A4']))
+    world = _ramp_world(layers, b1z1_on_mezzanine=False)
+    out = solve_xd_st_sr_ia(subtasks, RAMP_FLEET, world, CostModelConfig(ramp_capacity=1))
+    assert out.status == 'infeasible'
+    assert 'Ramp capacity 1 exceeded' in out.reason
+    relaxed = solve_xd_st_sr_ia(subtasks, RAMP_FLEET, world, CostModelConfig(ramp_capacity=0))
+    assert relaxed.status == 'ok', relaxed.reason
+
+
+def test_robot_already_on_mezzanine_takes_the_mezzanine_job(layers):
+    subtasks = (_delivery('A', 'ped_a', 'box_m', 'ped_b')
+                + _delivery('B', 'shelf_g', 'box_g', 'station_g', ['A4']))
+    world = _ramp_world(layers, b1z1_on_mezzanine=True)
+    out = solve_xd_st_sr_ia(subtasks, RAMP_FLEET, world, CostModelConfig(ramp_capacity=1))
+    assert out.status == 'ok', out.reason
+    robot = {st['id']: st['robot'] for st in out.subtasks}
+    assert robot['A1'] == 'b1z1_1'
+    assert robot['B1'] == 'husky_ur5e_1'
+    assert out.extras['side_constraints'] == [{'name': 'ramp', 'bound': 1.0}]
+    assert math.isfinite(out.extras['makespan_s'])
