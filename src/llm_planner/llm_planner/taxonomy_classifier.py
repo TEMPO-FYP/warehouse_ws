@@ -28,7 +28,10 @@ from llm_planner.taxonomy_prompt_builder import (
     load_taxonomy_axes,
     load_taxonomy_exemplars,
 )
-from llm_planner.taxonomy_validator import validate_taxonomy_classification
+from llm_planner.taxonomy_validator import (
+    validate_against_plan,
+    validate_taxonomy_classification,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -259,6 +262,11 @@ class TaxonomyClassifier:
 
             # 2. Taxonomy output validation
             current_errors = validate_taxonomy_classification(parsed)
+            if not current_errors:
+                # 3. Consistency with the subtask DAG being classified
+                current_errors = validate_against_plan(
+                    parsed, subtasks, active_fleet, shared_resources
+                )
 
             if not current_errors:
                 out_class = parsed.get("output_classification", {})

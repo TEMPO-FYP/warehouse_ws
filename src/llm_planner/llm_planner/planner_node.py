@@ -143,6 +143,18 @@ class LLMPlannerNode(Node):
             f'  - iTax Subclass: {result.itax_subclass}\n'
             f"  - Subtasks:      {len(result.plan.get('subtasks', [])) if result.plan else 0}"
         )
+        # Why this subclass: the plan's dependency edges and the classifier's reasoning.
+        subtasks = result.plan.get('subtasks', []) if result.plan else []
+        deps = ', '.join(
+            f"{t.get('id')}<-{'+'.join(t.get('dependencies') or []) or '-'}" for t in subtasks
+        )
+        cot = '\n'.join(
+            f'  - {step}: {text}' for step, text in (result.taxonomy_cot or {}).items()
+        )
+        self.get_logger().info(
+            f'Classification basis (attempts={result.taxonomy_attempts}):\n'
+            f'  - Dependencies:  {deps}\n{cot}'
+        )
 
 
 def main(args=None):

@@ -5,7 +5,7 @@ Validates the output of the taxonomy classification LLM against formal structura
 semantic, and mathematical consistency rules.
 """
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 # The 7 canonical target subclasses supported in TEMPO
 TARGET_SUBCLASSES = {
@@ -142,4 +142,130 @@ def validate_taxonomy_classification(output: Dict[str, Any]) -> List[str]:
             f"{sorted(TARGET_SUBCLASSES)}."
         )
 
+    return errors
+
+
+def _skill(task: Dict[str, Any]) -> str:
+    skills = task.get("required_skills") or []
+    return skills[0] if skills else ""
+
+
+def assign_legs(subtasks: List[Dict[str, Any]]) -> Dict[str, int]:
+    """
+    Split a subtask DAG into legs and return {subtask id: leg index}.
+
+    A leg is one pick-and-place of one object: a place, the nearest pick of the
+    same object it depends on, and the navigate subtasks that lead to each. An
+    object moved in two hops forms two legs. Subtasks that fit no leg (e.g. a
+    bare navigate with no pick or place after it) are left out.
+    """
+    by_id = {t.get("id"): t for t in subtasks if isinstance(t, dict) and t.get("id")}
+
+    def deps(tid: str) -> List[str]:
+        return [d for d in by_id[tid].get("dependencies") or [] if d in by_id]
+
+    def obj(tid: str) -> Any:
+        return (by_id[tid].get("args") or {}).get("object")
+
+    leg_of: Dict[str, int] = {}
+    places = [tid for tid in by_id if _skill(by_id[tid]) == "place"]
+    for leg, place in enumerate(places):
+        leg_of[place] = leg
+        # Walk back from the place to the pick of the same object.
+        stack, seen = list(deps(place)), set()
+        while stack:
+            tid = stack.pop()
+            if tid in seen or tid in leg_of:
+                continue
+            seen.add(tid)
+            skill = _skill(by_id[tid])
+            if skill == "navigate_to":
+                leg_of[tid] = leg
+                stack.extend(deps(tid))
+            elif skill == "pick" and obj(tid) == obj(place):
+                leg_of[tid] = leg
+                stack.extend(d for d in deps(tid) if _skill(by_id[d]) == "navigate_to")
+    return leg_of
+
+
+def cross_leg_dependencies(subtasks: List[Dict[str, Any]]) -> List[tuple]:
+    """Return (subtask, dependency) pairs whose two ends lie in different legs."""
+    leg_of = assign_legs(subtasks)
+    pairs = []
+    for task in subtasks:
+        tid = task.get("id") if isinstance(task, dict) else None
+        if tid not in leg_of:
+            continue
+        for dep in task.get("dependencies") or []:
+            if dep in leg_of and leg_of[dep] != leg_of[tid]:
+                pairs.append((tid, dep))
+    return pairs
+
+
+def qualified_robot_count(fleet: Dict[str, Any]) -> int:
+    """Sum the counts of fleet robot types that can manipulate (pick and place)."""
+    total = 0
+    for spec in (fleet or {}).values():
+        if not isinstance(spec, dict):
+            continue
+        caps = spec.get("capabilities")
+        if caps is None or "manipulation" in caps:
+            total += int(spec.get("count", 0) or 0)
+    return total
+
+
+def validate_against_plan(
+    output: Dict[str, Any],
+    subtasks: List[Dict[str, Any]],
+    fleet: Optional[Dict[str, Any]] = None,
+    shared_resources: Optional[Dict[str, Any]] = None,
+) -> List[str]:
+    """
+    Check a schema-valid classification against the subtask DAG it classifies.
+
+    - SR missions (given the fleet): IA exactly when legs <= qualified robots and
+      no shared resource is over capacity (the XD solver treats an over-capacity
+      resource as time-extended: under IA its limit covers the whole mission).
+    - ND is impossible when a dependency links two different legs.
+    - Under IA every leg has its own robot, so dependencies between legs couple
+      different robots: IA with ID is contradictory.
+    """
+    axes = (output.get("output_classification") or {}).get("axes") or {}
+    th, dep = axes.get("time_horizon"), axes.get("dependency")
+    errors: List[str] = []
+    if fleet is not None and axes.get("task_model") == "SR":
+        n_legs = len(set(assign_legs(subtasks).values()))
+        n_robots = qualified_robot_count(fleet)
+        over = sorted(
+            str(r.get("name", "resource"))
+            for r in (shared_resources or {}).get("resources", []) or []
+            if isinstance(r, dict) and r.get("exceeds_capacity")
+        )
+        if n_legs and n_robots:
+            expected = "IA" if n_legs <= n_robots and not over else "TA"
+            if th != expected:
+                if over and n_legs <= n_robots:
+                    why = (f"shared resource(s) {over} have exceeds_capacity = true, so the "
+                           f"legs needing them must take turns -> TA (step 3 exception)")
+                else:
+                    rel = "<=" if expected == "IA" else ">"
+                    why = (f"the plan has {n_legs} single-robot legs and the fleet has "
+                           f"{n_robots} qualified robots: {n_legs} {rel} {n_robots} -> "
+                           f"{expected} (step 3 rule)")
+                errors.append(
+                    f"PLAN_CONTRADICTION: time_horizon '{th}' but {why}. Keep step 3's "
+                    f"count and make step 4 and the axes consistent with it."
+                )
+    cross = cross_leg_dependencies(subtasks)
+    if dep == "ND" and cross:
+        listed = ", ".join(f"{t} depends on {d}" for t, d in cross)
+        errors.append(
+            f"PLAN_CONTRADICTION: dependency 'ND' but the subtask DAG links different legs "
+            f"({listed}). A dependency between two legs is never ND: re-read step 4."
+        )
+    if th == "IA" and dep == "ID":
+        errors.append(
+            "PLAN_CONTRADICTION: 'IA' with 'ID'. Under IA every leg has its own robot, so "
+            "dependencies between legs are cross-schedule (XD); ID only arises under TA."
+        )
     return errors

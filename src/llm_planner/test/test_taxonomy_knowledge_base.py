@@ -101,7 +101,13 @@ class TestTaxonomyKnowledgeBase(unittest.TestCase):
             "tax_example_009": ["plan_016"],
         }
 
+        # Clear-then-fill pair: mirrors the decomposer's literal reading of "after that"
+        # (leg 2 starts after leg 1); kept out of Stage 1 so it does not steer decomposition.
+        no_stage1_counterpart = {"tax_example_010", "tax_example_011"}
+
         for ex in stage2_data["examples"]:
+            if ex["id"] in no_stage1_counterpart:
+                continue
             subclass = ex["output_classification"]["subclass"]
             candidate_ids = example_to_stage1_id.get(ex["id"], subclass_to_stage1_id[subclass])
             expected_subtasks = None
@@ -142,7 +148,7 @@ class TestTaxonomyKnowledgeBase(unittest.TestCase):
 
         self.assertIn("examples", data)
         examples = data["examples"]
-        self.assertEqual(len(examples), 9, "Must contain exactly 9 benchmark exemplars")
+        self.assertEqual(len(examples), 11, "Must contain exactly 11 benchmark exemplars")
 
         covered_subclasses = set()
         for ex in examples:
