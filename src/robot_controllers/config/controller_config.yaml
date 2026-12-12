@@ -68,7 +68,7 @@ robot_profiles:
     cmd_vel_stamped: true
     joint_states_topic: "/a200_0000/platform/joint_states"
     navigation:
-      standoff_distance: 0.90
+      standoff_distance: 1.20  # from a large fixture's centre; 0.90 put the 1.1 m Husky over the belt edge
       manipulation_standoff: 0.70
       nav_timeout_sec: 150.0
       robot_clearance_radius: 0.52
@@ -123,7 +123,7 @@ robot_profiles:
     cmd_vel_stamped: true
     joint_states_topic: "/a200_0002/platform/joint_states"
     navigation:
-      standoff_distance: 0.90
+      standoff_distance: 1.20  # from a large fixture's centre; 0.90 put the 1.1 m Husky over the belt edge
       manipulation_standoff: 0.70
       nav_timeout_sec: 150.0
       robot_clearance_radius: 0.52
