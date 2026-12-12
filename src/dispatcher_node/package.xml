@@ -6,8 +6,8 @@
   <version>0.0.1</version>
   <description>
     Dispatcher node for TEMPO: reads an assigned mission plan from
-    /mission/assigned_plan, sequences subtasks wave-by-wave using the
-    dependency DAG, and publishes each subtask to /mission/subtask.
+    /mission/assigned_plan, releases each subtask as soon as its
+    dependencies complete and its robot is free, on /mission/subtask.
   </description>
   <maintainer email="abdullahshheikh2@gmail.com">Abdullah Shaikh</maintainer>
   <license>Apache-2.0</license>

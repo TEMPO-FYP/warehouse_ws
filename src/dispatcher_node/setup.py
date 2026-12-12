@@ -17,7 +17,7 @@ setup(
     maintainer_email="abdullahshheikh2@gmail.com",
     description=(
         "Dispatcher node for TEMPO: sequences assigned subtasks "
-        "wave-by-wave from the dependency DAG."
+        "event by event from the dependency DAG."
     ),
     license="Apache-2.0",
     extras_require={"test": ["pytest"]},
