@@ -71,7 +71,7 @@ robot_profiles:
       standoff_distance: 1.20  # from a large fixture's centre; 0.90 put the 1.1 m Husky over the belt edge
       manipulation_standoff: 0.70
       nav_timeout_sec: 150.0
-      robot_clearance_radius: 0.52
+      robot_clearance_radius: 0.72  # corner radius of the 1.1 x 0.9 m footprint
       fine_align_pulses: true
       min_pulse_duration_sec: 0.45
     manipulation:
@@ -126,7 +126,7 @@ robot_profiles:
       standoff_distance: 1.20  # from a large fixture's centre; 0.90 put the 1.1 m Husky over the belt edge
       manipulation_standoff: 0.70
       nav_timeout_sec: 150.0
-      robot_clearance_radius: 0.52
+      robot_clearance_radius: 0.72  # corner radius of the 1.1 x 0.9 m footprint
       fine_align_pulses: true
       min_pulse_duration_sec: 0.45
     manipulation:
