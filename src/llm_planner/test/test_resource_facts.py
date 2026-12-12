@@ -66,6 +66,23 @@ def test_one_crossing_and_station_congestion():
     assert resource_coupling(facts)
 
 
+
+def test_handoff_counts_each_leg_at_the_station():
+    # box_a: ped_a -> belt (leg 1), then picked up again: belt -> ped_b (leg 2).
+    subtasks = _delivery('A', 'ped_a', 'box_a', 'belt') + _delivery('B', 'belt', 'box_a', 'ped_b')
+    facts = compute_resource_facts(subtasks, SCENE, SPEC)
+    assert facts['interference_zones'][0]['jobs_in_zone'] == 2
+    assert facts['interference_zones'][0]['congested'] is True
+
+
+def test_ramp_round_trip_needs_the_ramp_twice():
+    # box_a goes up to the mezzanine and back down: two crossings of the ramp.
+    subtasks = _delivery('A', 'ped_a', 'box_a', 'ped_up') + _delivery('B', 'ped_up', 'box_a',
+                                                                     'ped_a')
+    facts = compute_resource_facts(subtasks, SCENE, SPEC)
+    assert facts['resources'][0]['jobs_needing_it'] == 2
+    assert facts['resources'][0]['exceeds_capacity'] is True
+
 def test_objects_metadata_zone_overrides_scene_lookup():
     subtasks = _delivery('A', 'ped_a', 'box_x', 'ped_up')
     facts = compute_resource_facts(subtasks, SCENE, SPEC,

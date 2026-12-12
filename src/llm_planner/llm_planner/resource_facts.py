@@ -14,8 +14,9 @@ so the planner counts it in code and gives Stage 2 plain facts, for example
 The same file (knowledge_base/shared_resources.json) is read by solver_node,
 so the label and the solver's rows come from the same data.
 
-A "job" here is approximated per carried object: where it is picked up and
-where it is put down (robot positions are not known to the planner, so these
+A "job" here is approximated per leg of a carried object: where it is picked
+up and where it is put down; an object placed and picked up again (handoff)
+starts a new leg (robot positions are not known to the planner, so these
 counts are lower bounds of what the solver computes exactly).
 """
 
@@ -84,21 +85,37 @@ def _carries(
     zone_of: Dict[str, str],
     objects_metadata: Dict[str, Any],
 ) -> List[Dict[str, Optional[str]]]:
-    """One entry per carried object: its source zone and its final destination zone."""
-    carries: Dict[str, Dict[str, Optional[str]]] = {}
+    """
+    One entry per leg (job): a carried object's source zone and destination zone.
+
+    A ``place`` with a location ends the object's current leg. A later ``pick``
+    of the same object starts a new leg from where it was placed (for example a
+    handoff via the conveyor belt), so every stop of the object is counted.
+    """
+    legs: List[Dict[str, Optional[str]]] = []
+    current: Dict[str, Dict[str, Optional[str]]] = {}
+    last_zone: Dict[str, Optional[str]] = {}
     for st in subtasks:
         args = st.get("args", {}) or {}
         obj = args.get("object")
         if not obj:
             continue
-        entry = carries.setdefault(obj, {"object": obj, "source": None, "destination": None})
-        if entry["source"] is None:
-            meta = objects_metadata.get(obj, {}) or {}
-            entry["source"] = meta.get("zone_id") or zone_of.get(meta.get("parent_location")) \
-                or zone_of.get(obj)
-        if args.get("location"):
+        skills = st.get("required_skills", []) or []
+        entry = current.get(obj)
+        if entry is None or ("pick" in skills and entry["destination"] is not None):
+            if obj in last_zone:
+                source = last_zone[obj]
+            else:
+                meta = objects_metadata.get(obj, {}) or {}
+                source = meta.get("zone_id") or zone_of.get(meta.get("parent_location")) \
+                    or zone_of.get(obj)
+            entry = {"object": obj, "source": source, "destination": None}
+            current[obj] = entry
+            legs.append(entry)
+        if args.get("location") and "pick" not in skills:
             entry["destination"] = zone_of.get(args["location"])
-    return list(carries.values())
+            last_zone[obj] = entry["destination"]
+    return legs
 
 
 def compute_resource_facts(
@@ -109,7 +126,8 @@ def compute_resource_facts(
 ) -> Dict[str, Any]:
     """
     Counts, for every declared shared resource, conflict and interference zone,
-    how many carried objects (jobs) of this mission need it.
+    how many legs (jobs) of this mission need it. A leg ends at each place of an
+    object, so a handoff counts as two jobs, as in the solver's job split.
     """
     spec = shared_resources if shared_resources is not None else load_shared_resources()
     zone_of = build_zone_index(scene_graph)
