@@ -830,6 +830,56 @@ def test_ensure_aligned_accepts_immediately_when_moveit_ik_reachable():
             rclpy.shutdown()
 
 
+def test_ensure_aligned_tries_other_standoffs_after_blocked_goal():
+    """A blocked alignment goal is marked and another standoff is asked for (bounded)."""
+    rclpy.init()
+    node = _init_node_with_poses()
+    try:
+        node._pose_registry['b1z1'] = (1.0, 16.0, 0.56, (0.0, 0.0, 0.0, 1.0))
+        node._occ_map = None
+        goals = iter([(3.3, 15.05, 1.57), (3.3, 16.95, -1.57), (3.3, 16.95, -1.57)])
+        seen_forbidden = []
+
+        def fake_goal(robot, *args, **kwargs):
+            seen_forbidden.append(list(node._blocked_goals.get(robot, [])))
+            return next(goals)
+
+        nav_calls = []
+
+        def fake_nav(robot, gx, gy, gyaw, tid, **kwargs):
+            nav_calls.append((gx, gy, kwargs.get('progress_timeout_sec')))
+            if len(nav_calls) == 1:
+                return False, 'No progress; goal looks blocked.'
+            q = yaw_to_quaternion(gyaw)
+            node._pose_registry['b1z1'] = (gx, gy, 0.56, (q.x, q.y, q.z, q.w))
+            return True, ''
+
+        node._compute_nav_goal = fake_goal
+        node._send_nav_goal = fake_nav
+        node._drive_pulse = MagicMock()
+        node._sim_sleep = lambda _s: None
+        node._ensure_aligned('b1z1_1', 3.30, 16.0, 'T_retry', 0.85, 0.80,
+                             reachability_fn=lambda: True)
+        assert len(nav_calls) == 2
+        assert nav_calls[0][2] == node._NAV_PROGRESS_WINDOW_S
+        assert seen_forbidden[0] == [] and seen_forbidden[1][0][:2] == (3.3, 15.05)
+        assert 'b1z1_1' not in node._blocked_goals      # cleared afterwards
+
+        # Same goal offered again: stop instead of looping.
+        goals = iter([(3.3, 15.05, 1.57), (3.3, 15.1, 1.57)])
+        node._pose_registry['b1z1'] = (1.0, 16.0, 0.56, (0.0, 0.0, 0.0, 1.0))
+        nav_calls.clear()
+        node._send_nav_goal = MagicMock(return_value=(False, 'blocked'))
+        ok, err = node._ensure_aligned('b1z1_1', 3.30, 16.0, 'T_retry2', 0.85, 0.80,
+                                       reachability_fn=lambda: True)
+        assert not ok and 'blocked' in err
+        assert node._send_nav_goal.call_count == 1
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
 def test_ensure_aligned_repositions_out_of_cargo_bumper_cone_to_broadside():
     """Verify robot in cargo bumper cone uses Nav2 to move to broadside, then skips pulses."""
     rclpy.init()
@@ -842,7 +892,7 @@ def test_ensure_aligned_repositions_out_of_cargo_bumper_cone_to_broadside():
 
         nav_calls = []
 
-        def fake_nav(robot, gx, gy, gyaw, tid):
+        def fake_nav(robot, gx, gy, gyaw, tid, **kwargs):
             nav_calls.append((gx, gy, gyaw, tid))
             # Teleport robot to commanded broadside pose facing Husky.
             q = yaw_to_quaternion(gyaw)
@@ -921,7 +971,7 @@ def test_ensure_aligned_detects_stall_and_aborts_pulse_loop():
         def fake_pulse(robot, vx, wz, dur, vy=0.0):
             pulses.append((vx, wz, dur, vy))
 
-        def fake_nav(robot, gx, gy, gyaw, tid):
+        def fake_nav(robot, gx, gy, gyaw, tid, **kwargs):
             nav_calls.append((gx, gy, gyaw, tid))
             return True, ''
 

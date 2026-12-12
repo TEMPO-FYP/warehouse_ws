@@ -271,6 +271,7 @@ class MobileRobotController(Node):
             inst: None for inst in self._profiles
         }
         self._nav_goal_lock = threading.Lock()
+        self._blocked_goals: Dict[str, List[Tuple[float, float, float]]] = {}
         self._active_nav_goals: Dict[str, Tuple[float, float]] = {}
         self._stop_event = threading.Event()
         self._robot_queues: Dict[str, queue.Queue] = {
@@ -433,6 +434,12 @@ class MobileRobotController(Node):
     _WIDE_ANCHOR_TIP_MARGIN_M = 0.30
     _WIDE_ANCHOR_OFFSETS_M = (0.0, 0.9, -0.9, 1.5, -1.5, 2.0, -2.0)
     _ROBOT_SEPARATION_MARGIN_M = 0.25
+    # Alignment goals: give up on a goal when the robot stops getting closer,
+    # mark it blocked and try the next best standoff (e.g. the other side of a fixture).
+    _NAV_PROGRESS_WINDOW_S = 20.0
+    _NAV_PROGRESS_MIN_M = 0.3
+    _ALIGN_GOAL_ATTEMPTS = 3
+    _BLOCKED_GOAL_RADIUS_M = 0.6
 
     def _is_large_fixture(self, entity_name: str) -> bool:
         if any(
@@ -505,6 +512,7 @@ class MobileRobotController(Node):
             other_pose = self._get_robot_pose(other_id)
             if other_pose is not None:
                 zones.append((other_pose[0], other_pose[1], min_sep))
+        zones.extend(self._blocked_goals.get(robot, []))
         return zones
 
     def _fixture_nav_anchors(
@@ -932,6 +940,7 @@ class MobileRobotController(Node):
         gy: float,
         gyaw: float,
         task_id: str,
+        progress_timeout_sec: Optional[float] = None,
     ) -> Tuple[bool, str]:
         prof = self._profiles[robot]
         nav_client = self._nav_clients[robot]
@@ -956,9 +965,33 @@ class MobileRobotController(Node):
             return False, f'Nav2 rejected goal ({gx:.2f}, {gy:.2f}) for {task_id}.'
 
         result_future = goal_handle.get_result_async()
-        if not self._wait_future(result_future, timeout_sec=prof.nav_timeout_sec):
-            goal_handle.cancel_goal_async()
-            return False, f'Nav2 timed out after {prof.nav_timeout_sec}s for {task_id}.'
+        if progress_timeout_sec is None:
+            if not self._wait_future(result_future, timeout_sec=prof.nav_timeout_sec):
+                goal_handle.cancel_goal_async()
+                return False, f'Nav2 timed out after {prof.nav_timeout_sec}s for {task_id}.'
+        else:
+            # Poll in short slices; cancel when the robot stops getting closer.
+            elapsed = 0.0
+            since_progress = 0.0
+            best = None
+            while not self._wait_future(result_future, timeout_sec=1.0):
+                elapsed += 1.0
+                since_progress += 1.0
+                pose = self._get_robot_pose(robot)
+                if pose is not None:
+                    dist = math.hypot(gx - pose[0], gy - pose[1])
+                    if best is None or dist < best - self._NAV_PROGRESS_MIN_M:
+                        best = dist
+                        since_progress = 0.0
+                if since_progress >= progress_timeout_sec:
+                    goal_handle.cancel_goal_async()
+                    return False, (
+                        f'No progress toward ({gx:.2f}, {gy:.2f}) for '
+                        f'{progress_timeout_sec:.0f}s ({task_id}); goal looks blocked.'
+                    )
+                if elapsed >= prof.nav_timeout_sec:
+                    goal_handle.cancel_goal_async()
+                    return False, f'Nav2 timed out after {prof.nav_timeout_sec}s for {task_id}.'
 
         wrapped = result_future.result()
         if wrapped is None or wrapped.status != GoalStatus.STATUS_SUCCEEDED:
@@ -1149,23 +1182,46 @@ class MobileRobotController(Node):
         nav_max_dist = max(max_dist, nav_dist)
         if needs_nav:
             target_yaw = math.atan2(ty - ry, tx - rx)
-            gx, gy, gyaw = self._compute_nav_goal(
-                robot, tx, ty, target_yaw, nav_dist,
-                max_standoff_dist=nav_max_dist,
-                preferred_approach_angles=preferred_approach_angles,
-                location_name=location_name,
-                fixture_pose=fixture_pose,
-                reserve=True,
-            )
+            ok, err = False, ''
+            tried: List[Tuple[float, float]] = []
             try:
-                self.get_logger().info(
-                    f'[{task_id}] Repositioning from base=({bx:.2f}, {by:.2f}) '
-                    f'via Nav2 to ({gx:.2f}, {gy:.2f}, yaw={gyaw:.2f})'
-                )
-                ok, err = self._send_nav_goal(robot, gx, gy, gyaw, f'{task_id}_align')
+                for attempt in range(1, self._ALIGN_GOAL_ATTEMPTS + 1):
+                    gx, gy, gyaw = self._compute_nav_goal(
+                        robot, tx, ty, target_yaw, nav_dist,
+                        max_standoff_dist=nav_max_dist,
+                        preferred_approach_angles=preferred_approach_angles,
+                        location_name=location_name,
+                        fixture_pose=fixture_pose,
+                        reserve=True,
+                    )
+                    if any(math.hypot(gx - px, gy - py) < self._BLOCKED_GOAL_RADIUS_M
+                           for px, py in tried):
+                        break  # the search has no other standoff to offer
+                    tried.append((gx, gy))
+                    try:
+                        self.get_logger().info(
+                            f'[{task_id}] Repositioning (attempt {attempt}) from '
+                            f'base=({bx:.2f}, {by:.2f}) via Nav2 to '
+                            f'({gx:.2f}, {gy:.2f}, yaw={gyaw:.2f})'
+                        )
+                        ok, err = self._send_nav_goal(
+                            robot, gx, gy, gyaw, f'{task_id}_align',
+                            progress_timeout_sec=self._NAV_PROGRESS_WINDOW_S,
+                        )
+                    finally:
+                        with self._nav_goal_lock:
+                            self._active_nav_goals.pop(robot, None)
+                    if ok:
+                        break
+                    self.get_logger().warn(
+                        f'[{task_id}] Standoff ({gx:.2f}, {gy:.2f}) failed: {err} '
+                        'Trying another standoff.'
+                    )
+                    self._blocked_goals.setdefault(robot, []).append(
+                        (gx, gy, self._BLOCKED_GOAL_RADIUS_M)
+                    )
             finally:
-                with self._nav_goal_lock:
-                    self._active_nav_goals.pop(robot, None)
+                self._blocked_goals.pop(robot, None)
             if not ok:
                 return False, f'Pre-manipulation alignment failed: {err}'
             self._sim_sleep(0.5)
