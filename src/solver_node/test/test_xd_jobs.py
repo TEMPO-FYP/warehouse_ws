@@ -221,6 +221,7 @@ def test_knowledge_base_examples_split_as_expected(name, key):
         'tax_example_005': [('T4', 'T12'), ('T8', 'T12')],
         'plan_007': [('T4', 'T5')], 'tax_example_007': [('T4', 'T5')],
         'plan_015': [('T4', 'T8')],
+        'plan_016': [('T4', 'T6')], 'plan_017': [('T4', 'T6')],   # handoffs (option 2)
     }
     for ex_id, subtasks in _kb_examples(name, key).items():
         if not subtasks:

@@ -4,6 +4,12 @@
       "id": "plan_001",
       "instruction": "Retrieve the box from shelf A and the box from shelf B, and deliver them to origin.",
       "output": {
+        "reasoning": [
+          "The instruction asks for two deliveries: the box on shelf A and the box on shelf B, both to origin.",
+          "Each delivery needs implied steps the user did not write: go to the shelf, pick the box, go to origin, place it. A robot must be at the shelf before it can pick, and must hold the box before it can place it.",
+          "The two deliveries do not depend on each other, so there are no arrows between the two chains.",
+          "No timing words, so no temporal_constraints. Status ok."
+        ],
         "status": "ok",
         "subtasks": [
           {
@@ -115,6 +121,12 @@
       "id": "plan_002",
       "instruction": "Retrieve the boxes from shelf A, shelf B, and shelf C to origin. Each robot can only carry one box at a time.",
       "output": {
+        "reasoning": [
+          "The instruction asks for three boxes (shelves A, B and C) to go to origin, and says a robot carries one box at a time.",
+          "Carrying one box at a time means one full chain per box: go to the shelf, pick, go to origin, place.",
+          "The three chains are independent, so there are no arrows between them; which robot does which chain is decided later, not here.",
+          "No timing words, so no temporal_constraints. Status ok."
+        ],
         "status": "ok",
         "subtasks": [
           {
@@ -277,6 +289,12 @@
       "id": "plan_003",
       "instruction": "Collect the box from shelf A and the box from shelf B, then return both boxes to origin in a single trip.",
       "output": {
+        "reasoning": [
+          "The instruction asks to collect both boxes and bring them to origin in a single trip.",
+          "A single trip means one chain that holds both boxes: go to shelf A, pick, go to shelf B, pick, go to origin, then place each box.",
+          "Both places depend on arriving at origin (T5); they do not depend on each other.",
+          "No timing words, so no temporal_constraints. Status ok."
+        ],
         "status": "ok",
         "subtasks": [
           {
@@ -377,6 +395,12 @@
       "id": "plan_004",
       "instruction": "Deliver the red box from shelf A and the blue box from shelf B to origin. The red box must be placed at origin before the blue box is placed.",
       "output": {
+        "reasoning": [
+          "The instruction asks for two deliveries to origin and says the red box must be placed before the blue box is placed.",
+          "Each delivery has the implied steps go to the shelf, pick, go to origin, place.",
+          "Only the order of the two places is constrained, so only the blue place (T8) gets an extra dependency on the red place (T4); the blue box can still be fetched in parallel.",
+          "'Before' is an order, expressed with dependencies, not a temporal_constraint. Status ok."
+        ],
         "status": "ok",
         "subtasks": [
           {
@@ -489,6 +513,12 @@
       "id": "plan_005",
       "instruction": "Deliver the two red boxes from shelf A and shelf B, and the blue box from shelf C to origin. All red boxes must be delivered to origin before the blue box is placed.",
       "output": {
+        "reasoning": [
+          "The instruction asks for two red boxes and one blue box to go to origin, and both red boxes must be delivered before the blue box is placed.",
+          "Each box gets its own chain: go to the shelf, pick, go to origin, place.",
+          "The blue place (T12) depends on both red places (T4, T8); everything else can run in parallel, including fetching the blue box.",
+          "This is an order, expressed with dependencies. No temporal_constraints. Status ok."
+        ],
         "status": "ok",
         "subtasks": [
           {
@@ -653,6 +683,11 @@
       "id": "plan_006",
       "instruction": "Transport the heavy crate from storage A to origin.",
       "output": {
+        "reasoning": [
+          "The instruction asks to move one heavy crate from storage A to origin.",
+          "Implied steps: go to storage A, pick the crate, go to origin, place it. How many robots must lift it is decided later, not here.",
+          "No timing words, so no temporal_constraints. Status ok."
+        ],
         "status": "ok",
         "subtasks": [
           {
@@ -713,6 +748,12 @@
       "id": "plan_007",
       "instruction": "Clear storage A by delivering the two heavy crates to origin.",
       "output": {
+        "reasoning": [
+          "The instruction asks to clear storage A by delivering both heavy crates to origin.",
+          "Each crate needs go to storage A, pick, go to origin, place.",
+          "The crates are heavy and are moved one after the other, so the second trip (T5) starts only after the first crate is placed (T4).",
+          "No timing words, so no temporal_constraints. Status ok."
+        ],
         "status": "ok",
         "subtasks": [
           {
@@ -826,6 +867,11 @@
       "id": "plan_008",
       "instruction": "Move that box to the other room.",
       "output": {
+        "reasoning": [
+          "The instruction refers to 'that box' and 'the other room'.",
+          "Neither phrase names a specific object or location in the environment, and the earlier context that would resolve them is missing.",
+          "Guessing could move the wrong object, so the user must clarify. Status clarification_needed."
+        ],
         "status": "clarification_needed",
         "reason": "Unresolved referents: 'that box' and 'the other room' cannot be grounded to any known object or location in the world map."
       }
@@ -834,6 +880,11 @@
       "id": "plan_009",
       "instruction": "Weld the broken metal frame on shelf A.",
       "output": {
+        "reasoning": [
+          "The instruction asks to weld a metal frame.",
+          "The available skills are navigate_to, pick and place; no skill or combination of skills can weld.",
+          "The request is clear but cannot be executed, so status infeasible."
+        ],
         "status": "infeasible",
         "reason": "Welding is outside the robot fleet's capabilities; no welding skill exists in the registry."
       }
@@ -842,6 +893,11 @@
       "id": "plan_010",
       "instruction": "Pick up the box on pedestal 4 in the south floor and place it on the conveyor belt.",
       "output": {
+        "reasoning": [
+          "The instruction asks to pick up the box on pedestal 4 and place it on the conveyor belt.",
+          "The user did not say 'go to pedestal 4' or 'go to the belt', but a robot must be at the pedestal to pick and at the belt to place, so both navigate_to steps are implied.",
+          "One chain, each step after the previous one. No timing words. Status ok."
+        ],
         "status": "ok",
         "subtasks": [
           {
@@ -902,6 +958,11 @@
       "id": "plan_011",
       "instruction": "Move the box from pedestal 1 onto pedestal 5.",
       "output": {
+        "reasoning": [
+          "The instruction asks to move the box from pedestal 1 onto pedestal 5.",
+          "'Move' implies go to pedestal 1, pick the box, go to pedestal 5, place it.",
+          "One chain, each step after the previous one. No timing words. Status ok."
+        ],
         "status": "ok",
         "subtasks": [
           {
@@ -962,6 +1023,11 @@
       "id": "plan_012",
       "instruction": "Bring the boxes from pedestals 2 and 8 on the north floor to the conveyor belt.",
       "output": {
+        "reasoning": [
+          "The instruction asks for the boxes on pedestals 2 and 8 to go to the conveyor belt.",
+          "Each box has the implied steps go to its pedestal, pick, go to the belt, place.",
+          "The two deliveries are independent, so there are no arrows between the chains. No timing words. Status ok."
+        ],
         "status": "ok",
         "subtasks": [
           {
@@ -1073,6 +1139,11 @@
       "id": "plan_013",
       "instruction": "Bring the box from pedestal 10 on the mezzanine to the conveyor belt.",
       "output": {
+        "reasoning": [
+          "The instruction asks to bring the box on pedestal 10 (mezzanine) to the conveyor belt.",
+          "Implied steps: go to pedestal 10, pick, go to the belt, place. The route between floors is a planning detail, not a separate step.",
+          "No timing words, so no temporal_constraints. Status ok."
+        ],
         "status": "ok",
         "subtasks": [
           {
@@ -1133,6 +1204,12 @@
       "id": "plan_014",
       "instruction": "Bring the boxes from pedestals 1 and 2 to the conveyor belt and put them down on the belt at the same time.",
       "output": {
+        "reasoning": [
+          "The instruction asks for the boxes on pedestals 1 and 2 to go to the conveyor belt and be put down at the same time.",
+          "Each box has the implied steps go to its pedestal, pick, go to the belt, place.",
+          "'At the same time' is explicit timing between the two places, so T8 gets {type: same_time, with: T4}; the two places must not depend on each other.",
+          "Status ok."
+        ],
         "status": "ok",
         "subtasks": [
           {
@@ -1250,6 +1327,12 @@
       "id": "plan_015",
       "instruction": "Move the box from pedestal 3 to the conveyor belt, and deliver the box from pedestal 8 to the conveyor belt within 30 seconds after the first box is placed.",
       "output": {
+        "reasoning": [
+          "The instruction asks for two deliveries to the conveyor belt; the second box must arrive within 30 seconds after the first is placed.",
+          "Each box has the implied steps go to its pedestal, pick, go to the belt, place.",
+          "'After the first box is placed' is an order, so T8 depends on T4; 'within 30 seconds' is an explicit time limit, so T8 also gets {type: within, after: T4, max_gap_s: 30}.",
+          "Status ok."
+        ],
         "status": "ok",
         "subtasks": [
           {
@@ -1360,6 +1443,242 @@
                 "after": "T4",
                 "max_gap_s": 30
               }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "plan_016",
+      "instruction": "Place the red box from shelf A on the packing table, then put it on shelf C.",
+      "output": {
+        "reasoning": [
+          "The instruction moves one box in two legs: shelf A to the packing table, then the packing table to shelf C.",
+          "After T4 the red box lies on the packing table. To put it on shelf C, a robot must go to the packing table and pick it up again. The user did not write these steps, but they are implied, exactly like the travel before any pick. The instruction is not contradictory.",
+          "The trip to the packing table for the second leg (T5) can start at once; only the second pick (T6) must wait until the box has been placed there (T4).",
+          "No timing words, so no temporal_constraints. Status ok."
+        ],
+        "status": "ok",
+        "subtasks": [
+          {
+            "id": "T1",
+            "description": "Navigate to shelf A.",
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "shelf_A"
+            },
+            "dependencies": []
+          },
+          {
+            "id": "T2",
+            "description": "Pick up the red box from shelf A.",
+            "required_skills": [
+              "pick"
+            ],
+            "args": {
+              "object": "red_box"
+            },
+            "dependencies": [
+              "T1"
+            ]
+          },
+          {
+            "id": "T3",
+            "description": "Navigate to the packing table with the red box.",
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "packing_table"
+            },
+            "dependencies": [
+              "T2"
+            ]
+          },
+          {
+            "id": "T4",
+            "description": "Place the red box on the packing table.",
+            "required_skills": [
+              "place"
+            ],
+            "args": {
+              "object": "red_box",
+              "location": "packing_table"
+            },
+            "dependencies": [
+              "T3"
+            ]
+          },
+          {
+            "id": "T5",
+            "description": "Navigate to the packing table to collect the red box for the second leg (can start at once).",
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "packing_table"
+            },
+            "dependencies": []
+          },
+          {
+            "id": "T6",
+            "description": "Pick the red box up again from the packing table, after it has been placed there.",
+            "required_skills": [
+              "pick"
+            ],
+            "args": {
+              "object": "red_box"
+            },
+            "dependencies": [
+              "T5",
+              "T4"
+            ]
+          },
+          {
+            "id": "T7",
+            "description": "Navigate to shelf C with the red box.",
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "shelf_C"
+            },
+            "dependencies": [
+              "T6"
+            ]
+          },
+          {
+            "id": "T8",
+            "description": "Place the red box on shelf C.",
+            "required_skills": [
+              "place"
+            ],
+            "args": {
+              "object": "red_box",
+              "location": "shelf_C"
+            },
+            "dependencies": [
+              "T7"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "plan_017",
+      "instruction": "Put the blue box from shelf B on the sorting table; then the robot arm should pick it up from the table and place it on shelf D.",
+      "output": {
+        "reasoning": [
+          "The instruction moves one box in two legs: shelf B to the sorting table, then the sorting table to shelf D. Here the user also states the second pick explicitly.",
+          "After T4 the blue box lies on the sorting table, so the second leg starts by going to the table (T5) and picking the box up again (T6).",
+          "Naming 'the robot arm' does not change the plan: subtasks never name robots, and robots are assigned later.",
+          "T5 can start at once; only the second pick (T6) waits until the box has been placed on the table (T4). No timing words, so no temporal_constraints. Status ok."
+        ],
+        "status": "ok",
+        "subtasks": [
+          {
+            "id": "T1",
+            "description": "Navigate to shelf B.",
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "shelf_B"
+            },
+            "dependencies": []
+          },
+          {
+            "id": "T2",
+            "description": "Pick up the blue box from shelf B.",
+            "required_skills": [
+              "pick"
+            ],
+            "args": {
+              "object": "blue_box"
+            },
+            "dependencies": [
+              "T1"
+            ]
+          },
+          {
+            "id": "T3",
+            "description": "Navigate to the sorting table with the blue box.",
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "sorting_table"
+            },
+            "dependencies": [
+              "T2"
+            ]
+          },
+          {
+            "id": "T4",
+            "description": "Place the blue box on the sorting table.",
+            "required_skills": [
+              "place"
+            ],
+            "args": {
+              "object": "blue_box",
+              "location": "sorting_table"
+            },
+            "dependencies": [
+              "T3"
+            ]
+          },
+          {
+            "id": "T5",
+            "description": "Navigate to the sorting table to collect the blue box for the second leg (can start at once).",
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "sorting_table"
+            },
+            "dependencies": []
+          },
+          {
+            "id": "T6",
+            "description": "Pick the blue box up again from the sorting table, after it has been placed there.",
+            "required_skills": [
+              "pick"
+            ],
+            "args": {
+              "object": "blue_box"
+            },
+            "dependencies": [
+              "T5",
+              "T4"
+            ]
+          },
+          {
+            "id": "T7",
+            "description": "Navigate to shelf D with the blue box.",
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "shelf_D"
+            },
+            "dependencies": [
+              "T6"
+            ]
+          },
+          {
+            "id": "T8",
+            "description": "Place the blue box on shelf D.",
+            "required_skills": [
+              "place"
+            ],
+            "args": {
+              "object": "blue_box",
+              "location": "shelf_D"
+            },
+            "dependencies": [
+              "T7"
             ]
           }
         ]

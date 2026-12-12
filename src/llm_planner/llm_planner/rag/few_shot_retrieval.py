@@ -200,14 +200,19 @@ def format_examples_for_prompt(retrieved: list[tuple[dict, float]],
     """
     blocks = []
     for i, (ex, score) in enumerate(retrieved, 1):
-        output = dict(ex["output"])
-        if output["status"] == "ok":
-            output = {
+        source = dict(ex["output"])
+        output = {}
+        if source.get("reasoning"):
+            output["reasoning"] = source["reasoning"]   # written first, as the LLM must
+        if source["status"] == "ok":
+            output.update({
                 "status":               "ok",
                 "plan_id":              ex["id"],
                 "original_instruction": ex["instruction"],
-                "subtasks":             output.get("subtasks", []),
-            }
+                "subtasks":             source.get("subtasks", []),
+            })
+        else:
+            output.update({k: v for k, v in source.items() if k != "reasoning"})
         blocks.append(
             f"========== EXAMPLE {i} - {output['status']} ==========\n"
             f"Instruction: \"{ex['instruction']}\"\n"

@@ -110,13 +110,20 @@ Rules you must follow:
       subtask must start no later than the given seconds after another one
       finishes (e.g. "deliver B within 30 seconds after A"). The "after" id
       must also be listed in that subtask's dependencies.
-    Never use temporal_constraints to choose or imply which robot does what."""
+    Never use temporal_constraints to choose or imply which robot does what.
+19. Always write "reasoning" first, before "status". In 2-6 short sentences
+    state: what the instruction asks; which steps are implied but not
+    written (for example travel, or picking an object up again from where
+    it now lies) and why they are needed; why each dependency exists;
+    whether timing constraints are asked for; and why you chose the status.
+    Follow the reasoning style of the examples."""
 
 
 # Output schema
 
 _SCHEMA = """For status "ok", output this structure:
 {
+  "reasoning": ["<short sentence>", "..."],
   "status": "ok",
   "plan_id": "<plan_id>",
   "original_instruction": "<copy the instruction exactly>",
@@ -134,12 +141,14 @@ _SCHEMA = """For status "ok", output this structure:
 
 For status "clarification_needed", output this structure and no plan:
 {
+  "reasoning": ["<short sentence>", "..."],
   "status": "clarification_needed",
   "reason": "<short reason naming what is ambiguous>"
 }
 
 For status "infeasible", output this structure and no plan:
 {
+  "reasoning": ["<short sentence>", "..."],
   "status": "infeasible",
   "reason": "<short reason naming why it cannot be executed>"
 }"""

@@ -104,6 +104,14 @@ def test_format_for_prompt():
 
     print(prompt_block)
     assert len(prompt_block) > 0, "Prompt block is empty."
+    # every example (ok and rejection) shows its reasoning first
+    by_id = {ex["id"]: ex for ex in examples}
+    for ex in examples:
+        assert ex["output"].get("reasoning"), f"{ex['id']} has no reasoning"
+    block = format_examples_for_prompt([(by_id["plan_016"], 1.0), (by_id["plan_009"], 0.5)])
+    for part in block.split("==========")[2::2]:
+        body = part.split("Output:\n", 1)[1]
+        assert body.lstrip("{ \n").startswith('"reasoning"'), body[:80]
     print("OK")
 
 

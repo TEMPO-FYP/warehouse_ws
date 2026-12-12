@@ -1,7 +1,9 @@
 """Unit tests for the XD[ST-SR-IA] MILP allocator (precedence + ramp side rows)."""
 
 import itertools
+import json
 import math
+import os
 import random
 
 import pytest
@@ -531,3 +533,21 @@ def test_world_zone_lookup_uses_membership_then_bounds():
     assert w.zone_of('down') == 'ground'
     assert w.zone_of('fix') == 'ground'
     assert w.zone_of('nowhere') is None
+
+
+def test_handoff_exemplar_lets_second_robot_approach_early():
+    # plan_016 shape: the second leg's trip to the table has no dependencies;
+    # only its pick waits for the first place.
+    path = os.path.join(os.path.dirname(__file__), '..', '..', 'llm_planner',
+                        'knowledge_base', 'few_shot_examples.json')
+    if not os.path.isfile(path):
+        pytest.skip('knowledge base not available')
+    with open(path) as f:
+        plan = next(e for e in json.load(f)['examples'] if e['id'] == 'plan_016')
+    subtasks = plan['output']['subtasks']
+    out = solve_xd_st_sr_ia(subtasks, {'r1': _robot(), 'r2': _robot()}, WorldModel())
+    assert out.status == 'ok', out.reason
+    assert len({st['robot'] for st in out.subtasks}) == 2
+    sched = {s['id']: s for s in out.extras['schedule']}
+    assert sched['T5']['planned_start_s'] == pytest.approx(0.0)
+    assert sched['T6']['planned_start_s'] >= sched['T4']['planned_finish_s'] - 1e-6
