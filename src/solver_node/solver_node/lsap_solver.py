@@ -35,6 +35,14 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import networkx as nx
 from solver_node.hungarian import solve_assignment
+from solver_node.skill_facts import (
+    load_skill_table,
+    payload_changes,
+    SkillFactsError,
+    SkillTable,
+    step_facts,
+    StepFacts,
+)
 from solver_node.world_model import WorldModel
 
 SOLVER_METHOD = 'hungarian_lsap'
@@ -203,17 +211,61 @@ class StepDurations:
         return sum(self.durations) if self.durations is not None else INF
 
 
+def _effects_already_true(
+    facts: StepFacts,
+    robot: RobotSpec,
+    pos: Optional[Tuple[float, float]],
+    world: WorldModel,
+    cfg: CostModelConfig,
+) -> bool:
+    """
+    Check whether ``robot`` already has every binding effect of a step.
+
+    Only ``at(L)`` can be checked: a stationary robot is "at" L when L is within
+    its reach; a mobile robot when it is already standing at L. Both positions
+    must be known: an unverifiable effect never lets a robot skip a skill.
+    """
+    adds = [f for f in facts.adds if f.binding]
+    if not adds:
+        return False
+    tolerance = cfg.stationary_reach_m if not robot.is_mobile else 0.05
+    for fact in adds:
+        if fact.name != 'at' or not fact.args:
+            return False
+        target_xy = world.position_of(fact.args[0])
+        if pos is None or target_xy is None or _dist(pos, target_xy) > tolerance:
+            return False
+    return True
+
+
+def _skill_table() -> SkillTable:
+    try:
+        return load_skill_table()
+    except SkillFactsError:
+        return {}
+
+
 def subtask_durations(
     subtasks: List[Dict[str, Any]],
     robot: RobotSpec,
     world: WorldModel,
     cfg: CostModelConfig,
+    skills: Optional[SkillTable] = None,
+    object_locations: Optional[Dict[str, Dict[str, str]]] = None,
 ) -> StepDurations:
     """
     Estimated duration (seconds) of each subtask when ``robot`` runs them in order.
 
     The robot starts from its current pose; a subtask's duration is the travel to
     its target (if the robot is mobile) plus the skill's fixed action time.
+
+    * A step whose skill the robot lacks is still allowed (0 s) if the robot
+      already has the step's effect - e.g. a stationary arm and
+      ``navigate_to(belt)`` when the belt is within its reach.
+    * Payload: the summed weight of all objects carried at the same time
+      (``payload`` skill facts) must not exceed the robot's payload capacity.
+    * ``object_locations`` (subtask id -> {object: location}) overrides where
+      an object is picked up when an earlier step moved it (a handoff).
     """
     def forbidden(why: str) -> StepDurations:
         return StepDurations(durations=None, reason=why)
@@ -221,38 +273,61 @@ def subtask_durations(
     if not robot.active:
         return forbidden(f'{robot.robot_id} is not active')
 
-    required: List[str] = []
-    for st in subtasks:
+    skills = skills if skills is not None else _skill_table()
+    facts = [step_facts(st, skills) for st in subtasks]
+    pos = world.position_of(robot.robot_id)
+
+    missing: List[str] = []
+    already_true = set()
+    for k, st in enumerate(subtasks):
         for skill in st.get('required_skills', []) or []:
-            if skill not in required:
-                required.append(skill)
-    missing = [s for s in required if not robot.has_skill(s)]
+            if robot.has_skill(skill):
+                continue
+            if not robot.is_mobile and _effects_already_true(facts[k], robot, pos, world, cfg):
+                already_true.add(k)
+            elif skill not in missing:
+                missing.append(skill)
     if missing:
         return forbidden(f'{robot.robot_id} lacks skill(s) {missing}')
 
     speed = robot.speed_m_s if robot.speed_m_s is not None else cfg.default_speed_m_s
     mobile = robot.is_mobile
-    pos = world.position_of(robot.robot_id)
     level = world.level_of(robot.robot_id)
     durations: List[float] = []
     changes_level = False
+    held: Dict[str, float] = {}
 
-    for subtask in subtasks:
+    for k, subtask in enumerate(subtasks):
+        if k in already_true:
+            durations.append(0.0)
+            continue
         skill, target = _target_entity(subtask)
         step = 0.0
 
-        if skill == 'pick' and robot.payload_kg is not None:
-            weight = world.weight_of(target)
-            if weight is not None and weight > robot.payload_kg:
+        picked, dropped = payload_changes(facts[k])
+        if not picked and not facts[k].adds and skill == 'pick' and target:
+            picked = [target]                       # no skill facts available
+        for obj in picked:
+            held[obj] = world.weight_of(obj) or 0.0
+        if picked and robot.payload_kg is not None:
+            total = sum(held.values())
+            if total > robot.payload_kg:
+                if len(held) == 1:
+                    return forbidden(
+                        f"'{picked[0]}' ({total:.1f} kg) exceeds {robot.robot_id} payload "
+                        f'({robot.payload_kg:.1f} kg)'
+                    )
                 return forbidden(
-                    f"'{target}' ({weight:.1f} kg) exceeds {robot.robot_id} payload "
-                    f'({robot.payload_kg:.1f} kg)'
+                    f'objects {sorted(held)} carried together ({total:.1f} kg) exceed '
+                    f'{robot.robot_id} payload ({robot.payload_kg:.1f} kg)'
                 )
 
-        target_xy = world.position_of(target)
+        moved = (object_locations or {}).get(subtask.get('id'), {})
+        target_xy = world.position_of(moved.get(target, target) if skill == 'pick' else target)
         if mobile:
             if target_xy is not None:
-                target_level = world.level_of(target)
+                target_level = world.level_of(
+                    moved.get(target, target) if skill == 'pick' else target)
                 if pos is not None and speed > 0.0:
                     step += world.travel_distance(pos, level, target_xy, target_level) / speed
                 if pos is not None and target_level != level:
@@ -268,6 +343,8 @@ def subtask_durations(
 
         step += cfg.action_time(skill)
         durations.append(step)
+        for obj in dropped:
+            held.pop(obj, None)
 
     return StepDurations(durations=durations, changes_level=changes_level)
 

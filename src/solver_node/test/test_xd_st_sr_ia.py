@@ -222,7 +222,7 @@ def test_malformed_carry_is_reported():
     subtasks = [_st('A1', 'place', object='ghost', location='station')]
     out = solve_xd_st_sr_ia(subtasks, {'r1': _robot()}, _flat_world())
     assert out.status == 'infeasible'
-    assert 'never picked' in out.reason
+    assert "carrying 'ghost'" in out.reason
 
 
 # --------------------------------------------------------------------------- ramp (Mazzola row)
@@ -278,3 +278,77 @@ def test_robot_already_on_mezzanine_takes_the_mezzanine_job(layers):
     assert robot['B1'] == 'husky_ur5e_1'
     assert out.extras['side_constraints'] == [{'name': 'ramp', 'bound': 1.0}]
     assert math.isfinite(out.extras['makespan_s'])
+
+
+# --------------------------------------------------------------------------- facts-driven costs
+def _station_world():
+    w = WorldModel()
+    w.positions.update({
+        'pedestal_3': (0.0, 0.0), 'block': (0.0, 0.0),
+        'belt': (5.0, 0.5), 'tray': (5.5, 0.2), 'far_table': (20.0, 0.0),
+        'shelf_A': (0.0, 4.0), 'a': (0.0, 4.0), 'shelf_B': (0.0, 6.0), 'b': (0.0, 6.0),
+        'origin': (0.0, 0.0),
+    })
+    w.weights.update({'block': 1.0, 'a': 3.0, 'b': 3.0})
+    w.set_robot_position('mobile_1', (0.0, -2.0))
+    w.set_robot_position('arm_1', (5.0, 0.0))
+    return w
+
+
+STATION_FLEET = {
+    'mobile_1': _robot(),
+    'arm_1': _robot(skills=['pick', 'place'], payload=15.0, speed=0.0),
+}
+
+
+def test_arm_takes_the_handoff_segment_even_with_an_approach_navigate():
+    subtasks = _delivery('A', 'pedestal_3', 'block', 'belt') + [
+        _st('A5', 'navigate_to', location='belt'),
+        _st('A6', 'pick', ['A5', 'A4'], object='block'),
+        _st('A7', 'place', ['A6'], object='block', location='tray'),
+    ]
+    out = solve_xd_st_sr_ia(subtasks, STATION_FLEET, _station_world())
+    assert out.status == 'ok', out.reason
+    robot = {st['id']: st['robot'] for st in out.subtasks}
+    assert robot['A1'] == 'mobile_1'
+    assert robot['A5'] == robot['A6'] == robot['A7'] == 'arm_1'
+    sched = {s['id']: s for s in out.extras['schedule']}
+    assert sched['A5']['planned_finish_s'] == pytest.approx(sched['A5']['planned_start_s'])
+    assert sched['A6']['planned_start_s'] >= sched['A4']['planned_finish_s'] - 1e-6
+
+
+def test_arm_navigate_out_of_reach_stays_forbidden():
+    from solver_node.lsap_solver import normalize_fleet, subtask_durations
+    arm = normalize_fleet(STATION_FLEET)[1]
+    steps = subtask_durations(
+        [_st('N', 'navigate_to', location='far_table'), _st('P', 'pick', ['N'], object='block')],
+        arm, _station_world(), CostModelConfig())
+    assert not steps.feasible
+    assert 'lacks skill' in steps.reason
+
+
+def test_payload_is_summed_over_objects_carried_together():
+    from solver_node.lsap_solver import normalize_fleet, subtask_durations
+    trip = [
+        _st('T1', 'navigate_to', location='shelf_A'),
+        _st('T2', 'pick', ['T1'], object='a'),
+        _st('T3', 'navigate_to', ['T2'], location='shelf_B'),
+        _st('T4', 'pick', ['T3'], object='b'),
+        _st('T5', 'navigate_to', ['T4'], location='origin'),
+        _st('T6', 'place', ['T5'], object='a', location='origin'),
+        _st('T7', 'place', ['T6'], object='b', location='origin'),
+    ]
+    world = _station_world()
+    light = normalize_fleet({'r': _robot(payload=5.0)})[0]      # 3 + 3 kg > 5 kg
+    strong = normalize_fleet({'r': _robot(payload=10.0)})[0]
+    weak = subtask_durations(trip, light, world, CostModelConfig())
+    assert not weak.feasible and 'carried together' in weak.reason
+    assert subtask_durations(trip, strong, world, CostModelConfig()).feasible
+    # Sequential carries of the same boxes fit the light robot.
+    seq = [
+        _st('S1', 'pick', object='a'),
+        _st('S2', 'place', ['S1'], object='a', location='origin'),
+        _st('S3', 'pick', ['S2'], object='b'),
+        _st('S4', 'place', ['S3'], object='b', location='origin'),
+    ]
+    assert subtask_durations(seq, light, world, CostModelConfig()).feasible

@@ -313,7 +313,7 @@ def solve_xd_st_sr_ia(
     outcome = SolverOutcome(status='infeasible', solver_method=SOLVER_METHOD, robots=robot_ids)
 
     try:
-        split: JobSplit = split_jobs(subtasks)
+        split: JobSplit = split_jobs(subtasks, world=world)
     except JobSplitError as exc:
         outcome.reason = f'Cannot form XD[ST-SR-IA] jobs: {exc}'
         return outcome
@@ -337,7 +337,8 @@ def solve_xd_st_sr_ia(
     reasons: List[List[str]] = []
     ramp_use: List[List[bool]] = []
     for job in jobs:
-        steps = [subtask_durations(job.subtasks, r, world, cfg) for r in robots]
+        steps = [subtask_durations(job.subtasks, r, world, cfg,
+                                   object_locations=split.object_locations) for r in robots]
         durations.append([s.durations for s in steps])
         reasons.append([s.reason for s in steps])
         ramp_use.append([s.feasible and s.changes_level for s in steps])
