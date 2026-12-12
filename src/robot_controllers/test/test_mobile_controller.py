@@ -1112,7 +1112,7 @@ def test_husky_ur5e_profile_namespaced_tf_and_pick_place():
         tf_item.child_frame_id = 'arm_0_gripper_grasp_tcp'
         tf_item.transform.translation.x = 1.25
         tf_item.transform.translation.y = -2.50
-        tf_item.transform.translation.z = 0.85
+        tf_item.transform.translation.z = 0.775     # 4.5 cm above the box: a real grasp
         tf_item.transform.rotation.w = 1.0
         t_msg.transforms.append(tf_item)
         node._ingest_tf(node._robot_tf_buffers['husky_ur5e_1'], t_msg, static=True)
@@ -1121,7 +1121,7 @@ def test_husky_ur5e_profile_namespaced_tf_and_pick_place():
         assert tcp_world is not None
         assert math.isclose(tcp_world[0], 1.25, abs_tol=1e-6)
         assert math.isclose(tcp_world[1], -2.50, abs_tol=1e-6)
-        assert math.isclose(tcp_world[2], 0.85, abs_tol=1e-6)
+        assert math.isclose(tcp_world[2], 0.775, abs_tol=1e-6)
 
         # Stamped cmd_vel publisher emits TwistStamped for Clearpath twist_mux.
         from geometry_msgs.msg import TwistStamped
@@ -1137,13 +1137,27 @@ def test_husky_ur5e_profile_namespaced_tf_and_pick_place():
         # Gripper command uses gripper_attach_position when for_attach=True.
         gripper_cmds = []
         node._moveit_clients['husky_ur5e_1'].move_gripper_command = (
-            lambda pos, effort, label: gripper_cmds.append((pos, effort, label)) or True
+            lambda pos, effort, label, **kw: gripper_cmds.append((pos, effort, label)) or True
         )
         node._sim_sleep = lambda _s: None
         assert node._close_gripper('husky_ur5e_1', 'attach_close', for_attach=True)
         assert node._close_gripper('husky_ur5e_1', 'full_close', for_attach=False)
         assert math.isclose(gripper_cmds[0][0], 0.35, abs_tol=1e-6)
         assert math.isclose(gripper_cmds[1][0], 0.80, abs_tol=1e-6)
+
+        # Fingers stopped on the box short of 0.35 (goal never finishes): a grasp.
+        node._moveit_clients['husky_ur5e_1'].move_gripper_command = (
+            lambda pos, effort, label, **kw: None
+        )
+        knuckle = 'arm_0_gripper_robotiq_85_left_knuckle_joint'
+        node._get_joint_positions = lambda r: {knuckle: 0.313}
+        assert node._close_gripper('husky_ur5e_1', 'stalled_close', for_attach=True)
+        node._get_joint_positions = lambda r: {knuckle: 0.02}       # closed on nothing
+        assert not node._close_gripper('husky_ur5e_1', 'empty_close', for_attach=True)
+        del node._get_joint_positions
+        node._moveit_clients['husky_ur5e_1'].move_gripper_command = (
+            lambda pos, effort, label, **kw: True
+        )
 
         # Mocked pick & place with DynamicAttachSystem + MoveIt scene manager.
         psm = MagicMock()
@@ -1261,12 +1275,16 @@ def test_check_place_ik_rejects_short_parked_conveyor_pose_and_triggers_alignmen
         def fake_pulse(robot, vx, wz, dur, vy=0.0):
             pulses.append((vx, vy, wz, dur))
             rx, ry, rz, rq = node._pose_registry['a200_0000']
-            node._pose_registry['a200_0000'] = (rx, ry + max(vx, 0.15) * dur, rz, rq)
+            step = vx * dur if vx < 0.0 else max(vx, 0.15) * dur
+            node._pose_registry['a200_0000'] = (rx, ry + step, rz, rq)
 
-        recorded_poses = {}
+        recorded_drop = {}
 
         def fake_move_pose(robot, ps, label, **kwargs):
-            recorded_poses[label] = ps
+            if label == 'T4_place_descend':        # robot pose at place time
+                rob = node._pose_registry['a200_0000']
+                pt = ps.pose.position
+                recorded_drop['xy'] = transform_base_to_world(pt.x, pt.y, pt.z, rob[:3], rob[3])
             return True
 
         node._check_poses_ik = fake_check_ik
@@ -1289,10 +1307,9 @@ def test_check_place_ik_rejects_short_parked_conveyor_pose_and_triggers_alignmen
         assert len(ik_calls) >= 1
         assert feedbacks[-1][1]['status'] == 'success'
 
-        rob = node._pose_registry['a200_0000']
-        pt = recorded_poses['T4_place_descend'].pose.position
-        wx, wy, _ = transform_base_to_world(pt.x, pt.y, pt.z, rob[:3], rob[3])
+        _, wy, _ = recorded_drop['xy']
         assert 10.87 - 1e-4 <= wy <= 11.13 + 1e-4
+        assert pulses[-1][0] < 0.0                    # backed out after the place
     finally:
         node.destroy_node()
         if rclpy.ok():
@@ -1532,6 +1549,252 @@ def test_husky_borderline_short_conveyor_park_pulses_into_centered_belt_band():
         assert feedbacks[-1][1]['status'] == 'success'
         _, wy = recorded_drop['xy']
         assert 10.93 - 1e-4 <= wy <= 11.07 + 1e-4
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+def test_support_fixture_of_finds_the_belt_but_not_small_pedestals():
+    """An object resting on a large fixture reports it; pedestal / mid-air objects do not."""
+    rclpy.init()
+    node = _init_node_with_poses()
+    try:
+        node._pose_registry['conveyor_belt'] = (-4.50, 11.00, 0.0, (0.0, 0.0, 0.0, 1.0))
+        node._pose_registry['test_pedestal_3'] = (2.0, 2.0, 0.0, (0.0, 0.0, 0.0, 1.0))
+        name, pose = node._support_fixture_of(-5.831, 11.048, 0.535)
+        assert name == 'conveyor_belt' and pose[:2] == (-4.50, 11.00)
+        assert node._support_fixture_of(2.0, 2.0, 0.73) is None       # pedestal: not large
+        assert node._support_fixture_of(-5.831, 11.048, 1.50) is None  # far above the belt
+        assert node._support_fixture_of(-5.831, 10.30, 0.535) is None  # beside the belt
+
+        south = (-3.91, 9.88, 0.13, (0.0, 0.0, 0.0, 1.0))
+        north = (-5.8, 11.9, 0.13, (0.0, 0.0, 0.0, 1.0))
+        assert node._fixture_side_angles('conveyor_belt', pose, south)[0] == pytest.approx(
+            -math.pi / 2.0)
+        assert node._fixture_side_angles('conveyor_belt', pose, north)[0] == pytest.approx(
+            math.pi / 2.0)
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+def test_pick_from_belt_approaches_square_to_the_belt_on_the_real_map():
+    """
+    Regression (Gazebo handoff T6): picking a block off the conveyor belt.
+
+    The old call asked for 0.70 m from the block itself; every such spot lies on
+    the belt, so an unchecked goal on the belt edge was sent and Nav2 never got
+    there. The pick must use the belt's standoff and a free, square-on goal.
+    """
+    rclpy.init()
+    node = _init_node_with_poses()
+    try:
+        assert node._occ_map is not None
+        node._pose_registry['conveyor_belt'] = (-4.50, 11.00, 0.0, (0.0, 0.0, 0.0, 1.0))
+        node._pose_registry['test_block_6'] = (-5.831, 11.048, 0.535, (0.0, 0.0, 0.0, 1.0))
+        node._pose_registry['a200_0002'] = (-3.91, 9.88, 0.13, yaw_quat_tuple(2.02))
+        node._pose_registry['a200_0000'] = (-5.825, 11.832, 0.13, yaw_quat_tuple(-1.818))
+        node._scene_managers['husky_ur5e_2'] = node._scene_managers['b1z1_1']
+
+        captured = {}
+
+        def fake_align(robot, tx, ty, task_id, max_dist, pref, **kw):
+            captured.update(kw, tx=tx, ty=ty, pref=pref)
+            gx, gy, _ = node._compute_nav_goal(
+                robot, tx, ty, 0.0, kw['nav_standoff'],
+                max_standoff_dist=max(max_dist, kw['nav_standoff']),
+                preferred_approach_angles=kw['preferred_approach_angles'],
+                location_name=kw.get('location_name'), fixture_pose=kw.get('fixture_pose'))
+            captured['goal'] = (gx, gy)
+            return False, 'stop after alignment (test)'
+
+        node._ensure_aligned = fake_align
+        feedbacks = []
+        node._publish_feedback = lambda *a, **kw: feedbacks.append(kw)
+        node._execute_pick('p_belt', 'T6', 'husky_ur5e_2', {'object': 'test_block_6'})
+
+        prof = node._profiles['husky_ur5e_2']
+        assert captured.get('location_name') is None   # anchored on the block, not the belt
+        assert captured['nav_standoff'] == prof.standoff_distance
+        assert captured['preferred_approach_angles'][0] == pytest.approx(-math.pi / 2.0)
+        gx, gy = captured['goal']
+        assert gx == pytest.approx(-5.831, abs=0.05)
+        assert gy == pytest.approx(11.048 - prof.standoff_distance, abs=0.05)
+        assert node._occ_map.is_world_free(gx, gy, prof.robot_clearance_radius)
+        assert feedbacks[-1]['status'] == 'failed'          # from the stubbed alignment
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+def test_back_out_undoes_forward_align_pulses():
+    """After pulsing up to a fixture, the robot reverses so Nav2 can plan out again."""
+    rclpy.init()
+    node = _init_node_with_poses()
+    try:
+        node._pose_registry['b1z1'] = (0.30, 0.0, 0.56, (0.0, 0.0, 0.0, 1.0))
+        node._sim_sleep = lambda _s: None
+        node._drive_pulse = MagicMock()
+        node._pulse_hits_robot = MagicMock(return_value=False)
+
+        node._back_out_after_pulses('b1z1_1', 'T')                 # no pulses recorded
+        node._drive_pulse.assert_not_called()
+
+        node._pulse_origin['b1z1_1'] = (0.0, 0.0)
+        node._back_out_after_pulses('b1z1_1', 'T')
+        args = node._drive_pulse.call_args[0]
+        assert args[1] == pytest.approx(-node._BACK_OUT_SPEED_M_S)
+        assert args[1] * -args[3] == pytest.approx(0.30)          # distance = speed * duration
+        assert 'b1z1_1' not in node._pulse_origin
+
+        node._drive_pulse.reset_mock()
+        node._pulse_origin['b1z1_1'] = (0.0, 0.0)
+        node._pulse_hits_robot.return_value = True                 # a robot right behind
+        node._back_out_after_pulses('b1z1_1', 'T')
+        node._drive_pulse.assert_not_called()
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+def test_robot_moves_clear_of_the_belt_after_its_last_subtask():
+    """After its last subtask at the belt a robot leaves room on both sides; otherwise it stays."""
+    rclpy.init()
+    node = _init_node_with_poses()
+    try:
+        node._pose_registry['conveyor_belt'] = (-4.50, 11.00, 0.0, (0.0, 0.0, 0.0, 1.0))
+        node._pose_registry['conveyor_belt::belt_surface'] = (0.0, 0.0, 0.5, (0.0, 0.0, 0.0, 1.0))
+        poses = {
+            'husky_ur5e_1': (-5.84, 12.05, 0.13, (0.0, 0.0, 0.0, 1.0)),  # placed from the north
+            'husky_ur5e_2': (0.0, -3.0, 0.13, (0.0, 0.0, 0.0, 1.0)),
+        }
+        node._get_robot_pose = lambda r: poses.get(r)
+        node._home_poses['husky_ur5e_1'] = (0.0, 3.0, 0.0)
+        goals = []
+
+        def fake_nav(robot, x, y, yaw, label, **kw):
+            goals.append((robot, x, y, yaw, label))
+            poses[robot] = (x, y, 0.13, (0.0, 0.0, 0.0, 1.0))
+            return True, ''
+        node._send_nav_goal = fake_nav
+
+        clear = node._clear_distance('husky_ur5e_1')
+        p1, p2 = node._profiles['husky_ur5e_1'], node._profiles['husky_ur5e_2']
+        assert clear == pytest.approx(
+            p2.standoff_distance + p2.robot_clearance_radius
+            + p1.robot_clearance_radius + node._ROBOT_SEPARATION_MARGIN_M
+        )
+        node._clear_fixture_area('husky_ur5e_1', 'T4')
+        assert len(goals) == 1 and goals[0][4] == 'husky_ur5e_1_clear'
+        _, x, y, yaw, _ = goals[0]
+        assert y - 11.0 >= clear - 1e-6                     # stayed on its (north) side
+        assert node._occ_map.is_world_free(x, y, clearance_radius=0.72)
+        assert yaw == pytest.approx(math.pi / 2.0)          # facing away from the belt
+        assert 'husky_ur5e_1' not in node._clearing_robots
+
+        # Already far enough away (or nowhere near a belt): no move.
+        node._clear_fixture_area('husky_ur5e_1', 'T4')
+        poses['husky_ur5e_1'] = (2.0, 2.0, 0.13, (0.0, 0.0, 0.0, 1.0))
+        node._clear_fixture_area('husky_ur5e_1', 'T4')
+        assert len(goals) == 1
+
+        # The worker only does this after the robot's last subtask.
+        poses['husky_ur5e_1'] = (-3.9, 9.85, 0.13, (0.0, 0.0, 0.0, 1.0))  # south, by the box
+        node._handle_subtask = lambda st: None
+        for last in (False, True):
+            node._robot_queues['husky_ur5e_1'].put(
+                {'plan_id': 'p', 'task_id': 'T8', 'robot': 'husky_ur5e_1',
+                 'required_skills': ['place'], 'args': {}, 'last_for_robot': last})
+            node._robot_queues['husky_ur5e_1'].join()
+            assert len(goals) == (1 if not last else 2)
+        _, x, y, _, _ = goals[1]
+        assert 11.0 - y >= clear - 1e-6                     # moved further south
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+def test_robot_still_moving_clear_is_waited_for_not_parked():
+    """A robot moving off the belt is waited for; no park request is queued for it."""
+    rclpy.init()
+    node = _init_node_with_poses()
+    try:
+        poses = {
+            'husky_ur5e_2': (-3.90, 8.0, 0.13, (0.0, 0.0, 0.0, 1.0)),
+            'husky_ur5e_1': (-3.93, 9.85, 0.13, (0.0, 0.0, 0.0, 1.0)),
+        }
+        node._get_robot_pose = lambda r: poses.get(r)
+        node._home_poses['husky_ur5e_1'] = (2.0, 1.0, 0.0)
+        import queue
+        q = queue.Queue()
+        node._robot_queues['husky_ur5e_1'] = q
+        node._busy_robots.add('husky_ur5e_1')
+        node._clearing_robots.add('husky_ur5e_1')
+        waits = []
+
+        def moving_away(_s):
+            waits.append(1)
+            poses['husky_ur5e_1'] = (-3.93, 7.0 - len(waits), 0.13, (0.0, 0.0, 0.0, 1.0))
+        node._sim_sleep = moving_away
+        node._clear_idle_robots_near('husky_ur5e_2', -3.93, 10.95, 'T6', standoff=1.2,
+                                     max_standoff=1.2,
+                                     approach_angles=[-math.pi / 2.0, math.pi / 2.0])
+        assert q.empty() and len(waits) >= 1
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+def test_idle_robot_blocking_a_pick_is_parked_but_busy_or_cargo_robots_are_not():
+    """An idle robot standing at the pick spot is sent home; a busy one is left alone."""
+    rclpy.init()
+    node = _init_node_with_poses()
+    try:
+        poses = {
+            'husky_ur5e_2': (-3.90, 12.2, 0.13, (0.0, 0.0, 0.0, 1.0)),
+            'husky_ur5e_1': (-3.93, 9.85, 0.13, (0.0, 0.0, 0.0, 1.0)),   # parked at the spot
+        }
+        node._get_robot_pose = lambda r: poses.get(r)
+        node._home_poses['husky_ur5e_1'] = (2.0, 1.0, 0.0)
+        node._sim_sleep = lambda _s: None
+        import queue
+        q = queue.Queue()                    # not the one the worker thread drains
+        node._robot_queues['husky_ur5e_1'] = q
+
+        node._busy_robots.add('husky_ur5e_1')                      # busy: not touched
+        node._clear_idle_robots_near('husky_ur5e_2', -3.92, 10.95, 'T6')
+        assert q.empty()
+
+        node._busy_robots.discard('husky_ur5e_1')
+
+        def drive_home(_s):                                         # simulate parking
+            poses['husky_ur5e_1'] = (2.0, 1.0, 0.13, (0.0, 0.0, 0.0, 1.0))
+        node._sim_sleep = drive_home
+        node._clear_idle_robots_near('husky_ur5e_2', -3.92, 10.95, 'T6')
+        assert q.get_nowait() == {'internal': 'park', 'robot': 'husky_ur5e_1'}
+
+        # With the approach's spot search (real map): only park when it really blocks.
+        assert node._occ_map is not None
+        sides = [-math.pi / 2.0, math.pi / 2.0]
+        node._sim_sleep = lambda _s: None
+        # Run 6: robot_base blocks the north side, husky_ur5e_1 the south -> park.
+        poses['husky_ur5e_1'] = (-3.91, 9.96, 0.13, (0.0, 0.0, 0.0, 1.0))
+        node._sim_sleep = drive_home
+        node._clear_idle_robots_near('husky_ur5e_2', -3.93, 10.95, 'T6', standoff=1.2,
+                                     max_standoff=1.2, approach_angles=sides)
+        assert q.get_nowait()['internal'] == 'park'
+        # Runs 7-9: husky_ur5e_1 placed from the north; the south side is free -> stay.
+        poses['husky_ur5e_1'] = (-5.84, 12.05, 0.13, (0.0, 0.0, 0.0, 1.0))
+        poses['husky_ur5e_2'] = (-3.90, 9.0, 0.13, (0.0, 0.0, 0.0, 1.0))
+        node._clear_idle_robots_near('husky_ur5e_2', -5.92, 11.05, 'T6', standoff=1.2,
+                                     max_standoff=1.2, approach_angles=sides)
+        assert q.empty()
     finally:
         node.destroy_node()
         if rclpy.ok():

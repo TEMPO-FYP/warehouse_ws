@@ -33,7 +33,7 @@ from moveit_msgs.msg import (
     RobotState,
     RobotTrajectory,
 )
-from moveit_msgs.srv import GetCartesianPath, GetPositionIK
+from moveit_msgs.srv import GetCartesianPath, GetPositionIK, GetStateValidity
 from rcl_interfaces.srv import GetParameters
 from rclpy.action import ActionClient
 from rclpy.callback_groups import CallbackGroup
@@ -186,6 +186,10 @@ class MoveItRobotClient:
         self._ik_client = node.create_client(
             GetPositionIK, f'{self._ns_prefix}/compute_ik', callback_group=callback_group
         )
+        self._validity_client = node.create_client(
+            GetStateValidity, f'{self._ns_prefix}/check_state_validity',
+            callback_group=callback_group,
+        )
         self._cart_client = node.create_client(
             GetCartesianPath, f'{self._ns_prefix}/compute_cartesian_path',
             callback_group=callback_group,
@@ -327,17 +331,54 @@ class MoveItRobotClient:
             return False
         return self.move_to_joints(group, targets, label, tol=tol, vel_scale=vel_scale)
 
-    def move_gripper_command(self, position: float, max_effort: float, label: str) -> bool:
-        """Execute a GripperCommand action goal (e.g., Robotiq 2F-85)."""
+    def move_gripper_command(
+        self,
+        position: float,
+        max_effort: float,
+        label: str,
+        result_timeout: Optional[float] = None,
+    ) -> Optional[bool]:
+        """
+        Execute a GripperCommand action goal (e.g., Robotiq 2F-85).
+
+        Returns True on success, False on failure and None when `result_timeout`
+        (sim seconds) elapses first; the goal is then cancelled, which makes the
+        controller hold the fingers where they are. Fingers blocked by a grasped
+        object neither reach the goal nor always register as stalled, so the
+        goal can otherwise stay active indefinitely.
+        """
         if self._gripper_client is None:
             self._logger.error(f'[moveit] No GripperCommand client configured for [{label}].')
             return False
         goal = GripperCommand.Goal()
         goal.command.position = float(position)
         goal.command.max_effort = float(max_effort)
-        wrapped = self._send_action_goal(
-            self._gripper_client, goal, label, f'{self._ns_prefix}/gripper_cmd'
-        )
+        if result_timeout is not None:
+            client = self._gripper_client
+            if not client.wait_for_server(timeout_sec=5.0):
+                self._logger.error(f'[moveit] gripper_cmd unavailable for [{label}].')
+                return False
+            send_future = client.send_goal_async(goal)
+            if not self._wait_future(send_future, 15.0):
+                self._logger.error(f'[moveit] Timed out sending [{label}].')
+                return False
+            handle = send_future.result()
+            if not handle or not handle.accepted:
+                self._logger.error(f'[moveit] Goal [{label}] rejected.')
+                return False
+            result_future = handle.get_result_async()
+            if not self._wait_future(result_future, float(result_timeout)):
+                handle.cancel_goal_async()
+                self._logger.warn(
+                    f'[moveit] GripperCommand [{label}] still running after '
+                    f'{result_timeout:.1f}s; cancelled (fingers blocked?).'
+                )
+                return None
+            wrapped = result_future.result()
+        else:
+            wrapped = self._send_action_goal(
+                self._gripper_client, goal, label, f'{self._ns_prefix}/gripper_cmd'
+            )
         if wrapped is None or wrapped.status != GoalStatus.STATUS_SUCCEEDED:
             self._logger.error(f'[moveit] GripperCommand [{label}] failed.')
             return False
@@ -494,6 +535,78 @@ class MoveItRobotClient:
         self._logger.info(f'[moveit] [{label}] pose goal SUCCEEDED.')
         return True
 
+    def planning_services_ready(self) -> bool:
+        """Return True when IK and Cartesian planning services are available now."""
+        return self._ik_client.service_is_ready() and self._cart_client.service_is_ready()
+
+    def ik_arm_targets(
+        self,
+        group: str,
+        link_name: str,
+        pose_stamped: PoseStamped,
+        current_joints: Dict[str, float],
+        seed_overrides: Optional[Dict[str, float]] = None,
+    ) -> Optional[Dict[str, float]]:
+        """Collision-aware IK from `seed_overrides`, unwrapped and limited to the arm joints."""
+        ik_sol = self.compute_ik(
+            group, link_name, pose_stamped, current_joints, seed_overrides=seed_overrides
+        )
+        if not ik_sol:
+            return None
+        unwrapped = unwrap_ik_solution(ik_sol, current_joints)
+        group_states = self._ensure_srdf_states().get(group, {})
+        names = (
+            list(next(iter(group_states.values())).keys()) if group_states else list(unwrapped)
+        )
+        return {k: unwrapped[k] for k in names if k in unwrapped} or None
+
+    def cartesian_fraction(
+        self,
+        group: str,
+        link_name: str,
+        waypoints: List[Pose],
+        frame_id: str,
+        start_joints: Dict[str, float],
+        max_step: float = 0.01,
+        revolute_jump_threshold: float = 1.5,
+    ) -> float:
+        """Plan (do not execute) a collision-aware Cartesian path; return its fraction."""
+        req = GetCartesianPath.Request()
+        req.header.frame_id = frame_id
+        req.header.stamp = self._node.get_clock().now().to_msg()
+        req.start_state = self._build_robot_state(start_joints)
+        req.group_name = group
+        req.link_name = link_name
+        req.waypoints = waypoints
+        req.max_step = float(max_step)
+        req.jump_threshold = 0.0
+        req.prismatic_jump_threshold = 0.0
+        req.revolute_jump_threshold = float(revolute_jump_threshold)
+        req.avoid_collisions = True
+        resp = self._call_service(self._cart_client, req, 'cartesian_check', timeout_sec=10.0)
+        if resp is None or resp.error_code.val != MoveItErrorCodes.SUCCESS:
+            return 0.0
+        return float(resp.fraction)
+
+    def _first_contacts(
+        self, group: str, current_joints: Dict[str, float], traj: Any
+    ) -> str:
+        """Name the colliding body pairs at the first invalid state of `traj`."""
+        names = list(traj.joint_names)
+        for pt in traj.points:
+            joints = dict(current_joints)
+            joints.update(dict(zip(names, pt.positions)))
+            req = GetStateValidity.Request()
+            req.robot_state = self._build_robot_state(joints)
+            req.group_name = group
+            resp = self._call_service(self._validity_client, req, 'state_validity', 3.0)
+            if resp is None:
+                return ''
+            if not resp.valid:
+                pairs = sorted({(c.contact_body_1, c.contact_body_2) for c in resp.contacts})
+                return f' contacts={pairs[:4]}'
+        return ''
+
     def execute_cartesian_path(
         self,
         group: str,
@@ -531,9 +644,21 @@ class MoveItRobotClient:
             self._logger.warn(f'[moveit] Cartesian [{label}] service failed (code={code}).')
             return False
         if float(resp.fraction) < min_fraction or not resp.solution.joint_trajectory.points:
+            cause = ''
+            if avoid_collisions:
+                # Diagnose: does the same path complete when collisions are ignored?
+                req.avoid_collisions = False
+                free = self._call_service(self._cart_client, req, label, timeout_sec=10.0)
+                if free is not None and free.error_code.val == MoveItErrorCodes.SUCCESS:
+                    if float(free.fraction) >= min_fraction:
+                        cause = ' cause=collision' + self._first_contacts(
+                            group, current_joints, free.solution.joint_trajectory
+                        )
+                    else:
+                        cause = f' cause=kinematic (no-collision fraction={free.fraction:.2f})'
             self._logger.warn(
                 f'[moveit] Cartesian [{label}] incomplete fraction={resp.fraction:.2f} '
-                f'(min={min_fraction:.2f}).'
+                f'(min={min_fraction:.2f}).{cause}'
             )
             return False
 
