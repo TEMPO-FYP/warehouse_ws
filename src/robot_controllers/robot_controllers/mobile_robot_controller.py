@@ -1650,6 +1650,19 @@ class MobileRobotController(Node):
         )
         return pre_place_pose, place_pose, retreat_pose, (bx, by, bz), clear_z
 
+    def _release_support_fixture(self, robot: str, fixture_scene_ids: List[str]) -> bool:
+        """
+        Drop the support fixture from MoveIt's scene once the object is held.
+
+        The attached object rests on (and may overlap) the fixture collider, e.g.
+        the conveyor belt frame, so the lift's start state would be in collision.
+        The lift moves straight up, away from it. Always returns True.
+        """
+        if fixture_scene_ids:
+            self._scene_managers[robot].remove_objects(list(fixture_scene_ids))
+            fixture_scene_ids.clear()
+        return True
+
     def _add_nearby_fixture_obstacle(
         self,
         robot: str,
@@ -2061,6 +2074,7 @@ class MobileRobotController(Node):
                 self._close_gripper(
                     robot, f'{task_id}_close', for_attach=prof.use_kinematic_attach
                 )
+                and self._release_support_fixture(robot, fixture_scene_ids)
                 and self._move_arm_to_pose(
                     robot,
                     lift_pose,
