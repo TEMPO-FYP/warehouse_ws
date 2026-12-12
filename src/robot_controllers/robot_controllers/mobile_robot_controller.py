@@ -494,6 +494,32 @@ class MobileRobotController(Node):
         wx, wy, _ = transform_base_to_world(clamped_x, clamped_y, 0.0, fpos, fquat)
         return wx, wy
 
+    _PULSE_ROBOT_MARGIN_M = 0.10
+
+    def _pulse_hits_robot(self, robot: str, vx: float, vy: float, dur: float) -> bool:
+        """Return True if a fine-align pulse would end too close to another robot."""
+        pose = self._get_robot_pose(robot)
+        if pose is None or (vx == 0.0 and vy == 0.0):
+            return False
+        x, y, _, q = pose
+        yaw = math.atan2(2.0 * (q[3] * q[2] + q[0] * q[1]), 1.0 - 2.0 * (q[1] ** 2 + q[2] ** 2))
+        nx = x + (vx * math.cos(yaw) - vy * math.sin(yaw)) * dur
+        ny = y + (vx * math.sin(yaw) + vy * math.cos(yaw)) * dur
+        prof = self._profiles[robot]
+        for other_id, other_prof in self._profiles.items():
+            if other_id == robot:
+                continue
+            other = self._get_robot_pose(other_id)
+            if other is None:
+                continue
+            limit = (prof.robot_clearance_radius + other_prof.robot_clearance_radius
+                     + self._PULSE_ROBOT_MARGIN_M)
+            before = math.hypot(x - other[0], y - other[1])
+            after = math.hypot(nx - other[0], ny - other[1])
+            if after < limit and after < before:
+                return True
+        return False
+
     def _build_forbidden_zones(self, robot: str) -> List[Tuple[float, float, float]]:
         """Return `(x, y, min_sep)` exclusion zones for other robots and active goals."""
         prof = self._profiles[robot]
@@ -1301,6 +1327,12 @@ class MobileRobotController(Node):
                     vx = -min(0.12, max(0.08, -ex / dur))
                 vy = max(-0.08, min(0.08, by / dur)) if abs(by) > lat_tol else 0.0
                 wz = max(-0.28, min(0.28, yaw_err / dur)) if abs(yaw_err) > yaw_tol else 0.0
+                if self._pulse_hits_robot(robot, vx, vy, dur):
+                    self.get_logger().warn(
+                        f'[{task_id}] align pulse {step} skipped: it would drive into '
+                        'another robot (pulses bypass Nav2 and the collision monitor).'
+                    )
+                    break
                 self._drive_pulse(robot, vx, wz, dur, vy=vy)
                 self.get_logger().info(
                     f'[{task_id}] align pulse {step}: '

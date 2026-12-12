@@ -880,6 +880,26 @@ def test_ensure_aligned_tries_other_standoffs_after_blocked_goal():
             rclpy.shutdown()
 
 
+def test_fine_align_pulse_guard_stops_driving_into_another_robot():
+    rclpy.init()
+    node = _init_node_with_poses()
+    try:
+        node._pose_registry['b1z1'] = (0.0, 0.0, 0.56, (0.0, 0.0, 0.0, 1.0))
+        others = [k for k in node._profiles if k != 'b1z1_1']
+        assert others
+        prof = node._profiles[others[0]]
+        node._get_robot_pose = lambda r: (
+            (0.0, 0.0, 0.56, (0.0, 0.0, 0.0, 1.0)) if r == 'b1z1_1'
+            else (0.9, 0.0, 0.2, (0.0, 0.0, 0.0, 1.0)) if r == others[0] else None)
+        assert prof is not None
+        assert node._pulse_hits_robot('b1z1_1', 0.22, 0.0, 1.0)        # forward, toward it
+        assert not node._pulse_hits_robot('b1z1_1', -0.12, 0.0, 1.0)   # backing away is fine
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
 def test_ensure_aligned_repositions_out_of_cargo_bumper_cone_to_broadside():
     """Verify robot in cargo bumper cone uses Nav2 to move to broadside, then skips pulses."""
     rclpy.init()
