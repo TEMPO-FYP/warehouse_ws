@@ -302,6 +302,12 @@ Shared multi-robot controller package executing `/mission/subtask` commands acro
 - **[map_standoff.py](file:///home/taha/Desktop/FYP/warehouse_ws/src/robot_controllers/robot_controllers/map_standoff.py)** (`OccupancyMap`): Loads `warehouse_map.yaml`/`warehouse_map.pgm` and computes collision-free, line-of-sight approach standoff poses around fixtures and objects.
 - **[geometry_utils.py](file:///home/taha/Desktop/FYP/warehouse_ws/src/robot_controllers/robot_controllers/geometry_utils.py)**: Quaternion/yaw/RPY and world $\leftrightarrow$ base-link SE(3) transforms.
 
+- **Alignment and multi-robot safety (`mobile_robot_controller.py`):**
+  - `_ensure_aligned` drives to a standoff via Nav2 with a no-progress check (`_NAV_PROGRESS_WINDOW_S = 20`, `_NAV_PROGRESS_MIN_M = 0.3`). A failed standoff is added to the forbidden zones (`_BLOCKED_GOAL_RADIUS_M = 0.6`) and up to `_ALIGN_GOAL_ATTEMPTS = 3` standoffs are tried; it stops early if the search returns the same spot. Plain `navigate_to` does not retry yet.
+  - Fine-alignment pulses publish straight to `<ns>/cmd_vel`, **after** Nav2 and the collision monitor. `_pulse_hits_robot` skips a pulse that would end closer to another robot than both `robot_clearance_radius` values + 0.10 m.
+  - After the gripper closes, `_release_support_fixture` removes the support fixture from MoveIt's planning scene before the lift (otherwise the attached object overlaps e.g. the conveyor belt collider -> `START_STATE_IN_COLLISION`).
+  - Large fixtures (e.g. the 5 m conveyor belt) are approached at `standoff_distance` **from their centre line**; it must exceed half the fixture depth plus the robot's front overhang. Husky UR5e uses `standoff_distance: 1.20` and `robot_clearance_radius: 0.72` (footprint corner radius of the 1.1 x 0.9 m base; 0.52 let standoffs sit beside another Husky).
+
 ---
 
 ### 4.7 `warehouse_sim` (`src/warehouse_sim/`)
@@ -549,6 +555,21 @@ ros2 run dispatcher_node dispatcher_node
 ros2 run robot_controllers mobile_robot_controller
 ros2 run instruction_module instruction_node
 ```
+
+#### Two-Robot Handoff Test (Gazebo)
+Branch `test/gazebo-xd` merges `feature/xd-st-sr-ia-solver`, `feature/event-driven-dispatcher` and `fix/nav-standoff-retry`, and sets `robot_fleet.json` to `husky_ur5e: 2` (test only; not for a PR).
+```bash
+ros2 launch tempo_bringup warehouse_multi_robot_bringup.launch.py use_tempo:=true \
+    spawn_b1z1:=false spawn_b2_cargo:=false spawn_bcr_arm:=false spawn_husky:=false \
+    spawn_husky_ur5e_2:=true          # second Husky UR5e: namespace a200_0002, spawns at (0, 16)
+ros2 run instruction_module instruction_node
+# "Get the block on pedestal 6 onto the conveyor belt, and after that move it on to pedestal 3."
+```
+- `use_tempo:=true` starts the pipeline on a timer (spawn delay + 12 s); wait for both robots' Nav2/MoveIt before sending. Run `tempo_warehouse_pipeline.launch.py use_sim_time:=true` separately to restart the pipeline without Gazebo (needed after `.env` changes).
+- **RViz:** each Husky publishes TF on `/<ns>/tf`, so use one window per robot: `rviz2 --ros-args -p use_sim_time:=true -r /tf:=/<ns>/tf -r /tf_static:=/<ns>/tf_static` (Fixed Frame `map`; `/<ns>/plan`, `/<ns>/local_plan`, `/<ns>/global_costmap/costmap`, `/<ns>/local_costmap/costmap`). Remaps are not saved in `.rviz` files.
+- **Velocity chain:** `cmd_vel_nav -> cmd_vel_smoothed -> (collision_monitor) -> cmd_vel -> platform/cmd_vel` (all `TwistStamped`; use `--field twist.linear.x`).
+- **Status (last run):** classification XD[ST-SR-IA], release order (T5 at t = 0, T6 after T4), T1–T4, the approach and the grasp work; the lift fix is in. **Open issue:** at T6 the second Husky is boxed in at the belt end. MPPI `Optimizer fail to compute path` from the start, spin/backup recoveries `Collision Ahead`, i.e. its footprint already overlaps an inflated obstacle, most likely the idle first Husky parked beside it. Next steps: confirm with the local costmap in RViz; implement **parking** (dispatcher sends a robot back to its start pose after its last subtask in the plan) and retry for plain `navigate_to`.
+- With two Huskies (Nav2 + MoveIt each) Gazebo runs slowly: expect `Control loop missed its desired rate` and stale `cmd_vel` warnings; `headless:=true` helps.
 
 ### 6.4 Regenerating the 3D Scene Graph & 2D Occupancy Map
 Whenever `src/warehouse_sim/worlds/warehouse.sdf`, `tools/zone_config.json`, or `tools/model_weights.json` is modified:
