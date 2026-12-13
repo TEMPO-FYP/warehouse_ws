@@ -311,6 +311,9 @@ def subtask_durations(
         picked, dropped = payload_changes(facts[k])
         if not picked and not facts[k].adds and skill == 'pick' and target:
             picked = [target]                       # no skill facts available
+        placed_obj = (subtask.get('args', {}) or {}).get('object')
+        if not dropped and not facts[k].adds and skill == 'place' and placed_obj:
+            dropped = [placed_obj]                  # no skill facts: set it down
         for obj in picked:
             held[obj] = world.weight_of(obj) or 0.0
         if picked and robot.payload_kg is not None:

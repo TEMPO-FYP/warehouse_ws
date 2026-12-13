@@ -7,7 +7,9 @@ import pytest
 from solver_node.lsap_solver import (
     CostModelConfig,
     extract_task_chains,
+    normalize_fleet,
     solve_nd_st_sr_ia,
+    subtask_durations,
 )
 from solver_node.world_model import (
     resolve_scene_graph_path,
@@ -281,3 +283,14 @@ def test_cross_level_travel_goes_via_the_ramp():
     flat = _mezzanine_world(None)
     out_flat = solve_nd_st_sr_ia(subtasks, fleet, flat)
     assert {t['robot'] for t in out_flat.subtasks} == {'husky_ur5e_1'}
+
+
+def test_payload_fallback_sets_placed_objects_down():
+    """Without skill facts, a place must free the payload its pick took up."""
+    world = _toy_world()
+    world.weights.update({'box_north': 4.0, 'box_south': 4.0})
+    chain = (_delivery_chain('A', 'shelf_north', 'box_north', 'station')
+             + _delivery_chain('B', 'shelf_south', 'box_south', 'station'))
+    husky = next(r for r in normalize_fleet(FLEET) if r.robot_id == 'husky_ur5e_1')
+    walk = subtask_durations(chain, husky, world, CostModelConfig(), skills={})
+    assert walk.feasible, walk.reason        # 4 kg at a time on a 5 kg payload
