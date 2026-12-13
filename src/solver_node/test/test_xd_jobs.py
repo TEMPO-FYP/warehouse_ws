@@ -69,7 +69,7 @@ def test_trailing_navigation_joins_the_preceding_job():
 
 
 def test_navigation_after_several_legs_rides_with_the_latest():
-    """'Go to the dock after both placements' is not a robot slot of its own."""
+    """A dock trip after both placements is not a robot slot of its own."""
     subtasks = (_delivery('A', 'shelf_a', 'box_a', 'station')
                 + _delivery('B', 'shelf_b', 'box_b', 'station')
                 + [_st('D1', 'navigate_to', ['A4', 'B4'], location='dock')])
