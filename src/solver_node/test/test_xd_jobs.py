@@ -68,6 +68,27 @@ def test_trailing_navigation_joins_the_preceding_job():
     assert [j.subtask_ids for j in split.jobs] == [['A1', 'A2', 'A3', 'A4', 'A5', 'A6']]
 
 
+def test_navigation_after_several_legs_rides_with_the_latest():
+    """'Go to the dock after both placements' is not a robot slot of its own."""
+    subtasks = (_delivery('A', 'shelf_a', 'box_a', 'station')
+                + _delivery('B', 'shelf_b', 'box_b', 'station')
+                + [_st('D1', 'navigate_to', ['A4', 'B4'], location='dock')])
+    split = split_jobs(subtasks)
+    assert [j.subtask_ids for j in split.jobs] == [['A1', 'A2', 'A3', 'A4'],
+                                                   ['B1', 'B2', 'B3', 'B4', 'D1']]
+    assert split.cross_edges == [('A4', 'D1')]
+
+
+def test_navigation_before_several_legs_joins_the_first():
+    subtasks = [_st('S1', 'navigate_to', location='staging')] + [
+        dict(st, dependencies=st['dependencies'] or ['S1'])
+        for st in (_delivery('A', 'shelf_a', 'box_a', 'station')
+                   + _delivery('B', 'shelf_b', 'box_b', 'station'))]
+    split = split_jobs(subtasks)
+    assert len(split.jobs) == 2
+    assert split.job_of['S1'] == split.job_of['A1']
+
+
 def test_isolated_navigation_is_its_own_job():
     subtasks = _delivery('A', 'shelf', 'box', 'station') + [
         _st('N1', 'navigate_to', location='inspection_point'),

@@ -236,11 +236,22 @@ def _attach_free_steps(
             if len(groups) == 1:
                 group[t] = groups.pop()
                 resolved.add(t)
+    pos = {t: i for i, t in enumerate(order)}
     for t in order:                               # predecessors first
         if t in free and t not in resolved:
             preds = list(dag.predecessors(t))
-            if len(preds) == 1:
-                group[t] = group[preds[0]]
+            if preds:
+                # Several predecessors (e.g. "return to the dock after both
+                # placements"): ride with the latest one rather than taking
+                # a robot of its own; the others get a cross edge to it.
+                group[t] = group[max(preds, key=pos.get)]
+                resolved.add(t)
+    for t in reversed(order):                     # successors in several groups
+        if t in free and t not in resolved:
+            succ = list(dag.successors(t))
+            if succ:
+                group[t] = group[min(succ, key=pos.get)]
+                resolved.add(t)
     return group
 
 

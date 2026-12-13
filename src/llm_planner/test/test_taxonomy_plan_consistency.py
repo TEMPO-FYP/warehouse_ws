@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 from llm_planner.taxonomy_classifier import TaxonomyClassifier
 from llm_planner.taxonomy_prompt_builder import load_taxonomy_exemplars
 from llm_planner.taxonomy_validator import (
+    assign_jobs,
     assign_legs,
     cross_leg_dependencies,
     validate_against_plan,
@@ -117,3 +118,26 @@ def test_over_capacity_shared_resource_forces_ta():
     assert validate_against_plan(_output("TA", "XD"), TWO_INDEPENDENT, two, ramp) == []
     ramp["resources"][0]["exceeds_capacity"] = False
     assert validate_against_plan(_output("IA", "XD"), TWO_INDEPENDENT, two, ramp) == []
+
+
+TWO_HUSKIES = {"husky_ur5e": {"count": 2, "capabilities": ["navigation", "manipulation"]}}
+DOCK_AFTER_BOTH = TWO_INDEPENDENT + [
+    {"id": "T9", "required_skills": ["navigate_to"], "args": {"location": "dock"},
+     "dependencies": ["T4", "T8"]}]
+INSPECT_TOO = TWO_INDEPENDENT + [
+    {"id": "T9", "required_skills": ["navigate_to"], "args": {"location": "inspection"},
+     "dependencies": []}]
+
+
+def test_navigate_after_both_legs_rides_with_a_leg():
+    """Same split as the XD solver: the dock trip is not a third robot slot."""
+    jobs = assign_jobs(DOCK_AFTER_BOTH)
+    assert len(set(jobs.values())) == 2 and jobs["T9"] == jobs["T8"]
+    assert validate_against_plan(_output("IA", "XD"), DOCK_AFTER_BOTH, TWO_HUSKIES) == []
+
+
+def test_navigate_linked_to_no_leg_needs_its_own_robot():
+    jobs = assign_jobs(INSPECT_TOO)
+    assert len(set(jobs.values())) == 3 and jobs["T9"] == "extra0"
+    errs = validate_against_plan(_output("IA", "ND"), INSPECT_TOO, TWO_HUSKIES)
+    assert len(errs) == 1 and "3 > 2 -> TA" in errs[0]

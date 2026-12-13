@@ -188,6 +188,55 @@ def assign_legs(subtasks: List[Dict[str, Any]]) -> Dict[str, int]:
     return leg_of
 
 
+def assign_jobs(subtasks: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """
+    Group every subtask into a job (one robot slot) and return {subtask id: job}.
+
+    Legs (``assign_legs``) are jobs ``0..n-1``. The other subtasks form connected
+    groups: a group linked to a leg by a dependency rides with that leg (the
+    latest leg it waits for, else the first leg that waits for it), as the XD
+    solver attaches such steps. A group linked to no leg is a job of its own
+    (``"extra<k>"``), e.g. a bare navigate that still needs a robot.
+
+    The count is never below the solver's job count, so an IA verdict never
+    hands the XD solver more jobs than robots. It can be above it: legs one
+    robot carries together on a tour stay separate legs here (each pickup is a
+    task, so a one-robot tour is TA), while the solver makes them one job.
+    """
+    by_id = {t.get("id"): t for t in subtasks if isinstance(t, dict) and t.get("id")}
+    order = list(by_id)
+    pos = {tid: i for i, tid in enumerate(order)}
+    job_of: Dict[str, Any] = dict(assign_legs(subtasks))
+    preds = {tid: [d for d in by_id[tid].get("dependencies") or [] if d in by_id]
+             for tid in order}
+    succs: Dict[str, List[str]] = {tid: [] for tid in order}
+    for tid in order:
+        for d in preds[tid]:
+            succs[d].append(tid)
+    extra = 0
+    for start in order:
+        if start in job_of:
+            continue
+        group, stack = [], [start]
+        while stack:
+            tid = stack.pop()
+            if tid in group or tid in job_of:
+                continue
+            group.append(tid)
+            stack.extend(preds[tid] + succs[tid])
+        before = [d for t in group for d in preds[t] if d in job_of]
+        after = [n for t in group for n in succs[t] if n in job_of]
+        if before:
+            job = job_of[max(before, key=pos.get)]
+        elif after:
+            job = job_of[min(after, key=pos.get)]
+        else:
+            job, extra = f"extra{extra}", extra + 1
+        for tid in group:
+            job_of[tid] = job
+    return job_of
+
+
 def cross_leg_dependencies(subtasks: List[Dict[str, Any]]) -> List[tuple]:
     """Return (subtask, dependency) pairs whose two ends lie in different legs."""
     leg_of = assign_legs(subtasks)
@@ -223,7 +272,8 @@ def validate_against_plan(
     """
     Check a schema-valid classification against the subtask DAG it classifies.
 
-    - SR missions (given the fleet): IA exactly when legs <= qualified robots and
+    - SR missions (given the fleet): IA exactly when jobs (``assign_jobs``: legs,
+      plus subtasks linked to no leg) <= qualified robots and
       no shared resource is over capacity (the XD solver treats an over-capacity
       resource as time-extended: under IA its limit covers the whole mission).
     - ND is impossible when a dependency links two different legs.
@@ -234,23 +284,24 @@ def validate_against_plan(
     th, dep = axes.get("time_horizon"), axes.get("dependency")
     errors: List[str] = []
     if fleet is not None and axes.get("task_model") == "SR":
-        n_legs = len(set(assign_legs(subtasks).values()))
+        n_jobs = len(set(assign_jobs(subtasks).values()))
         n_robots = qualified_robot_count(fleet)
         over = sorted(
             str(r.get("name", "resource"))
             for r in (shared_resources or {}).get("resources", []) or []
             if isinstance(r, dict) and r.get("exceeds_capacity")
         )
-        if n_legs and n_robots:
-            expected = "IA" if n_legs <= n_robots and not over else "TA"
+        if n_jobs and n_robots:
+            expected = "IA" if n_jobs <= n_robots and not over else "TA"
             if th != expected:
-                if over and n_legs <= n_robots:
+                if over and n_jobs <= n_robots:
                     why = (f"shared resource(s) {over} have exceeds_capacity = true, so the "
                            f"legs needing them must take turns -> TA (step 3 exception)")
                 else:
                     rel = "<=" if expected == "IA" else ">"
-                    why = (f"the plan has {n_legs} single-robot legs and the fleet has "
-                           f"{n_robots} qualified robots: {n_legs} {rel} {n_robots} -> "
+                    why = (f"the plan has {n_jobs} single-robot jobs (legs, plus tasks "
+                           f"linked to no leg) and the fleet has "
+                           f"{n_robots} qualified robots: {n_jobs} {rel} {n_robots} -> "
                            f"{expected} (step 3 rule)")
                 errors.append(
                     f"PLAN_CONTRADICTION: time_horizon '{th}' but {why}. Keep step 3's "
