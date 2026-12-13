@@ -265,7 +265,7 @@ class TaxonomyClassifier:
             if not current_errors:
                 # 3. Consistency with the subtask DAG being classified
                 current_errors = validate_against_plan(
-                    parsed, subtasks, active_fleet, shared_resources
+                    parsed, subtasks, active_fleet, shared_resources, active_objects
                 )
 
             if not current_errors:

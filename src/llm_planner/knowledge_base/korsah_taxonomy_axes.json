@@ -30,7 +30,7 @@
       "description": "Defines whether task allocation is instantaneous for immediate execution (IA) or time-extended planning over a future schedule (TA).",
       "values": {
         "IA": {
-          "definition": "Instantaneous assignment: every leg (one pick-and-place of one object) can be given its own robot or coalition in one immediate assignment event, i.e. the robots needed by all legs together <= the qualified robots. An assigned leg may still contain sequential subtasks or wait on precedence constraints. A shared resource whose capacity the legs exceed (exceeds_capacity = true) rules IA out: under IA a capacity limit applies to the whole mission at once.",
+          "definition": "Instantaneous assignment: every leg (one pick-and-place of one object) can be given its own robot or coalition in one immediate assignment event, i.e. the robots needed by all legs together <= the qualified robots. A robot is qualified for a leg when it can pick and place, can travel there (a stationary arm only for a leg with no travel) and can lift the leg's object. An assigned leg may still contain sequential subtasks or wait on precedence constraints. A shared resource whose capacity the legs exceed (exceeds_capacity = true) rules IA out: under IA a capacity limit applies to the whole mission at once.",
           "example": "2 pickup tasks dispatched concurrently to 2 idle mobile robots with no sequential backlog or capacity bottlenecks."
         },
         "TA": {

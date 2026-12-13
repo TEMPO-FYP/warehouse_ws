@@ -9,6 +9,7 @@ from llm_planner.taxonomy_validator import (
     assign_jobs,
     assign_legs,
     cross_leg_dependencies,
+    match_jobs_to_robots,
     validate_against_plan,
 )
 
@@ -72,7 +73,8 @@ def test_every_exemplar_is_consistent_with_its_own_plan():
     for ex in load_taxonomy_exemplars():
         out = {"output_classification": ex["output_classification"]}
         errs = validate_against_plan(out, ex["input"]["subtasks"], ex["input"]["fleet"],
-                                     ex["input"].get("shared_resources"))
+                                     ex["input"].get("shared_resources"),
+                                     ex["input"].get("objects"))
         assert errs == [], (ex["id"], errs)
 
 
@@ -141,3 +143,39 @@ def test_navigate_linked_to_no_leg_needs_its_own_robot():
     assert len(set(jobs.values())) == 3 and jobs["T9"] == "extra0"
     errs = validate_against_plan(_output("IA", "ND"), INSPECT_TOO, TWO_HUSKIES)
     assert len(errs) == 1 and "3 > 2 -> TA" in errs[0]
+
+
+HUSKY = {"capabilities": ["navigation", "manipulation"], "payload_capacity_kg": 5.0}
+B1Z1 = {"capabilities": ["navigation", "manipulation"], "payload_capacity_kg": 10.0}
+ARM = {"capabilities": ["manipulation"], "payload_capacity_kg": 15.0}
+CARGO = {"capabilities": ["navigation"], "payload_capacity_kg": 20.0}
+
+
+def test_a_robot_too_weak_for_the_object_does_not_count():
+    """7 kg blocks: only the B1Z1 can lift them, so 2 legs need 2 turns -> TA."""
+    fleet = {"husky_ur5e": dict(HUSKY, count=1), "b1z1": dict(B1Z1, count=1)}
+    heavy = {"test_block_4": {"weight_kg": 7.0}, "test_block_6": {"weight_kg": 7.0}}
+    fit = match_jobs_to_robots(TWO_INDEPENDENT, fleet, heavy)
+    assert fit["jobs"] == 2 and fit["matched"] == 1
+    errs = validate_against_plan(_output("IA", "ND"), TWO_INDEPENDENT, fleet, None, heavy)
+    assert len(errs) == 1 and "2 > 1 -> TA" in errs[0]
+    # One light, one heavy block: each robot takes one -> IA.
+    mixed = dict(heavy, test_block_4={"weight_kg": 1.0})
+    assert validate_against_plan(_output("IA", "ND"), TWO_INDEPENDENT, fleet, None,
+                                 mixed) == []
+    # Weights unknown: payload is not checked.
+    assert validate_against_plan(_output("IA", "ND"), TWO_INDEPENDENT, fleet) == []
+
+
+def test_a_stationary_arm_does_not_count_for_legs_that_travel():
+    fleet = {"husky_ur5e": dict(HUSKY, count=1), "bcr_arm": dict(ARM, count=1)}
+    assert match_jobs_to_robots(TWO_INDEPENDENT, fleet)["matched"] == 1
+    errs = validate_against_plan(_output("IA", "ND"), TWO_INDEPENDENT, fleet)
+    assert len(errs) == 1 and "2 > 1 -> TA" in errs[0]
+
+
+def test_a_navigation_only_task_can_go_to_a_navigation_only_robot():
+    fleet = {"husky_ur5e": dict(HUSKY, count=2), "husky_a200": dict(CARGO, count=1)}
+    fit = match_jobs_to_robots(INSPECT_TOO, fleet)
+    assert fit == {"jobs": 3, "matched": 3, "robots": 3, "unfit": []}
+    assert validate_against_plan(_output("IA", "ND"), INSPECT_TOO, fleet) == []
