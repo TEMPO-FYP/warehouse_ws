@@ -179,3 +179,22 @@ def test_a_navigation_only_task_can_go_to_a_navigation_only_robot():
     fit = match_jobs_to_robots(INSPECT_TOO, fleet)
     assert fit == {"jobs": 3, "matched": 3, "robots": 3, "unfit": []}
     assert validate_against_plan(_output("IA", "ND"), INSPECT_TOO, fleet) == []
+
+
+def test_nd_is_rejected_when_timing_or_a_shared_resource_couples_the_legs():
+    """plan_014 style: no dependency between the legs, but they must start together."""
+    timed = [dict(t) for t in TWO_INDEPENDENT]
+    timed[7] = dict(timed[7], temporal_constraints=[{"type": "same_time", "with": "T4"}])
+    errs = validate_against_plan(_output("IA", "ND"), timed, TWO_HUSKIES)
+    assert len(errs) == 1 and "T8 with T4" in errs[0]
+    assert validate_against_plan(_output("IA", "XD"), timed, TWO_HUSKIES) == []
+
+    busy = {"resources": [], "interference_zones": [
+        {"name": "conveyor_station", "jobs_in_zone": 2, "congested": True}]}
+    errs = validate_against_plan(_output("IA", "ND"), TWO_INDEPENDENT, TWO_HUSKIES, busy)
+    assert len(errs) == 1 and "congested" in errs[0]
+    assert validate_against_plan(_output("IA", "XD"), TWO_INDEPENDENT, TWO_HUSKIES,
+                                 busy) == []
+    busy["interference_zones"][0]["congested"] = False
+    assert validate_against_plan(_output("IA", "ND"), TWO_INDEPENDENT, TWO_HUSKIES,
+                                 busy) == []

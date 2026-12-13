@@ -7,6 +7,8 @@ semantic, and mathematical consistency rules.
 
 from typing import Any, Dict, List, Optional
 
+from llm_planner.resource_facts import resource_coupling
+
 # The 7 canonical target subclasses supported in TEMPO
 TARGET_SUBCLASSES = {
     "ND[ST-SR-IA]",
@@ -339,6 +341,22 @@ def match_jobs_to_robots(
     }
 
 
+def cross_job_temporal_constraints(subtasks: List[Dict[str, Any]]) -> List[tuple]:
+    """Return (subtask, other) pairs a temporal constraint ties across two jobs."""
+    job_of = assign_jobs(subtasks)
+    pairs = []
+    for task in subtasks:
+        tid = task.get("id") if isinstance(task, dict) else None
+        tcs = task.get("temporal_constraints") if tid in job_of else None
+        for tc in tcs if isinstance(tcs, list) else []:
+            if not isinstance(tc, dict):
+                continue
+            other = tc.get("with") if tc.get("type") == "same_time" else tc.get("after")
+            if isinstance(other, str) and other in job_of and job_of[other] != job_of[tid]:
+                pairs.append((tid, other))
+    return pairs
+
+
 def validate_against_plan(
     output: Dict[str, Any],
     subtasks: List[Dict[str, Any]],
@@ -354,7 +372,9 @@ def validate_against_plan(
       (``match_jobs_to_robots``; object weights from ``objects``) and
       no shared resource is over capacity (the XD solver treats an over-capacity
       resource as time-extended: under IA its limit covers the whole mission).
-    - ND is impossible when a dependency links two different legs.
+    - ND is impossible when a dependency links two different legs, a temporal
+      constraint ties two jobs, or the shared-resource facts show coupling
+      (``exceeds_capacity`` or ``congested``): the ND solver ignores all three.
     - Under IA every leg has its own robot, so dependencies between legs couple
       different robots: IA with ID is contradictory.
     """
@@ -396,6 +416,19 @@ def validate_against_plan(
         errors.append(
             f"PLAN_CONTRADICTION: dependency 'ND' but the subtask DAG links different legs "
             f"({listed}). A dependency between two legs is never ND: re-read step 4."
+        )
+    timed = cross_job_temporal_constraints(subtasks)
+    if dep == "ND" and timed:
+        listed = ", ".join(f"{t} with {o}" for t, o in timed)
+        errors.append(
+            f"PLAN_CONTRADICTION: dependency 'ND' but temporal_constraints tie different "
+            f"jobs ({listed}). Timing between two robots' tasks is XD: re-read step 4."
+        )
+    if dep == "ND" and resource_coupling(shared_resources or {}):
+        errors.append(
+            "PLAN_CONTRADICTION: dependency 'ND' but the shared_resources facts show a "
+            "resource with exceeds_capacity = true or a zone with congested = true. Robots "
+            "competing for the environment is XD: re-read step 4."
         )
     if th == "IA" and dep == "ID":
         errors.append(
