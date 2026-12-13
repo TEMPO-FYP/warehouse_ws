@@ -43,7 +43,7 @@ As surveyed in **Li et al. (2026)** (*Large Language Models for Multi-Robot Syst
 2. **Stage 1 — RAG-Augmented Task Decomposition & DAG Validation**: Using dual Retrieval-Augmented Generation (semantic skill retrieval + cross-encoder few-shot retrieval), the LLM translates natural language into a robot-agnostic Directed Acyclic Graph (DAG) of atomic subtasks, verified by a 6-check deterministic validator with self-correcting retry loops.
 3. **Stage 2 — iTax Taxonomy Classification**: A second LLM reasoning stage inspects the validated DAG, ground-truth object weights, and heterogeneous robot fleet capabilities to classify the mission into one of **7 iTax MRTA subclasses** via a 4-step Chain-of-Thought (CoT) verified by a 7-check deterministic validator.
 4. **Taxonomy-Routed Mathematical Optimization (`solver_node`)**: The iTax subclass label deterministically routes the DAG to the exact mathematical solver tailored for that complexity class (e.g., Hungarian algorithm for `ND[ST-SR-IA]`, VRP/m-TSP for `ID[ST-SR-TA]`, MILP/CFSTP for `XD[ST-MR-TA]`).
-5. **Wave-Based Topological Dispatch (`dispatcher_node`)**: Executes the assigned DAG wave-by-wave in topological generations, synchronizing parallel robot execution via completion/failure feedback.
+5. **Event-Driven Dispatch (`dispatcher_node`)**: Releases each subtask of the assigned DAG as soon as its dependencies report complete and its robot is free, synchronizing parallel robot execution via completion/failure feedback.
 6. **Multi-Robot Simulation & Execution (`robot_controllers` + `b1z1_*` + `warehouse_sim`)**: Executes atomic subtasks (`navigate_to`, `pick`, `place`) on heterogeneous mobile manipulators (Unitree B1 + Z1 quadruped manipulator, plus Husky A200 + UR5e profile support) via Nav2, MoveIt 2, CHAMP locomotion, and Gazebo Harmonic physics/kinematic attachment.
 7. **Online Replanning & Dynamic Reclassification Loop**: Upon any dynamic environment or execution change (robot breakdown, blocked aisle, dropped object, new high-priority order, or partial mission completion), the system **both replans the DAG and reclassifies the problem into an iTax subclass**, because dynamic changes can cause the remaining problem to **transition to a different iTax subclass**.
 
@@ -141,7 +141,7 @@ A core architectural pillar of TEMPO is **closed-loop online replanning with dyn
      - Fleet health/availability changes (`robot_fleet.json` / runtime fleet state update).
      - Scene graph updates (blocked aisle/zone, moved/missing object, newly spawned dynamic order).
    - **Execution Flow**:
-     1. `dispatcher_node` halts further wave dispatch for the superseded `plan_id` and records completed subtasks alongside the failure/environment delta.
+     1. `dispatcher_node` halts further dispatch for the superseded `plan_id` and records completed subtasks alongside the failure/environment delta.
      2. The updated world state (updated `warehouse_scene_graph` state + updated active `robot_fleet` state + remaining mission objective excluding already-completed irreversible effects) is fed back into `MissionPlanner.plan_and_classify()`.
      3. **Stage 0** re-grounds against the updated scene graph; **Stage 1** synthesizes and validates the new residual subtask DAG; **Stage 2** re-evaluates the 4 iTax axes (`robot_model`, `task_model`, `time_horizon`, `dependency`) from scratch on the residual DAG and current fleet to output a potentially new `itax_subclass`.
      4. `solver_node` receives the new `/mission/plan` envelope (with a new `plan_id` and updated `itax_subclass`) and invokes the solver matched to the **new** subclass.
@@ -277,12 +277,13 @@ Receives the validated, taxonomy-classified DAG on `/mission/plan` and allocates
 Coordinates parallel and sequential execution of the allocated DAG across the robot fleet.
 - **[dispatcher_node.py](file:///home/taha/Desktop/FYP/warehouse_ws/src/dispatcher_node/dispatcher_node/dispatcher_node.py)** (`DispatcherNode`):
   - Subscribes to `/mission/assigned_plan` (`std_msgs/String`) and `/mission/feedback` (`std_msgs/String`).
-  - Reconstructs the NetworkX `DiGraph` (`dep -> task_id`) and computes parallel execution waves via `nx.topological_generations(dag)`.
-  - Dispatches Wave $k$ by publishing each subtask in the wave back-to-back to `/mission/subtask` (`std_msgs/String`).
+  - Reconstructs the NetworkX `DiGraph` (`dep -> task_id`) and publishes subtasks to `/mission/subtask` (`std_msgs/String`) **event by event** (rule in **[release_logic.py](file:///home/taha/Desktop/FYP/warehouse_ws/src/dispatcher_node/dispatcher_node/release_logic.py)**, `ready_subtasks`). A subtask is released when (1) all its `dependencies` are complete, (2) its robot has no other released subtask still running, and (3) for a `same_time` group, all members meet (1) and (2) (released together). Rule (1) alone guarantees no dependency is broken; (2) and (3) only delay releases.
+  - `within` temporal constraints are monitored (`late_within` logs a warning when missed), not enforced. A plan that can never progress (`stalled`) is aborted.
+  - Each published subtask carries `last_for_robot`: true when no other subtask of the plan assigned to that robot is still unreleased (the controller then moves the robot clear of two-sided fixtures).
   - Tracks per-subtask execution feedback on `/mission/feedback`:
     - Logs and continues on intermediate `in_progress` updates.
     - Marks tasks finished on `stage == "complete"` (`status in {"ok", "success", "completed", "complete"}`).
-    - **Wave Barrier**: Advances to Wave $k+1$ only when **every** subtask in Wave $k$ has reported completion.
+    - Each completion frees the robot and releases every subtask that became ready; duplicate, unreleased and other-plan feedback is ignored.
     - **Failure Handling & Replanning Hook**: If any subtask reports `status in {"failed", "failure", "error", "rejected"}` or `stage == "failed"`, aborts the active plan—serving as the trigger point for the **Online Replanning & Reclassification Loop**.
 
 ---
@@ -466,7 +467,8 @@ All mission pipeline topic payloads use `std_msgs/msg/String` containing UTF-8 J
   "task_id": "T1",
   "robot": "b1z1_1",
   "required_skills": ["navigate_to"],
-  "args": { "location": "Picking_Shelves.001" }
+  "args": { "location": "Picking_Shelves.001" },
+  "last_for_robot": false
 }
 ```
 

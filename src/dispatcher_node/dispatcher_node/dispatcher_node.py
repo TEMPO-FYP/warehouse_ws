@@ -5,13 +5,14 @@ dispatcher_node.py
 ROS 2 Dispatcher Node for TEMPO.
 
 Subscribes to /mission/assigned_plan (std_msgs/String, JSON), reconstructs
-the dependency DAG from the subtask list, sequences subtasks into execution
-waves using topological ordering, and publishes one wave at a time to
-/mission/subtask (std_msgs/String, JSON).
+the dependency DAG from the subtask list, and publishes subtasks to
+/mission/subtask (std_msgs/String, JSON) event by event:
 
-A new wave is released only after every subtask in the current wave reports
-a terminal feedback message (stage == "complete" or status == "failed") on
-/mission/feedback. A single failure in any wave aborts the entire plan.
+A subtask is released as soon as all of its dependencies have reported
+"complete" on /mission/feedback and its robot is free (see release_logic).
+Subtasks linked by a "same_time" temporal constraint are released together;
+"within" constraints are monitored and a warning is logged when one is
+missed. A single failure aborts the entire plan.
 
 Topics
 ------
@@ -26,49 +27,18 @@ Published:
 import json
 from typing import Any, Dict, List, Optional, Set
 
+from dispatcher_node.release_logic import (
+    build_dag,
+    late_within,
+    ready_subtasks,
+    same_time_groups,
+    stalled,
+)
 import networkx as nx
 import rclpy
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
 from std_msgs.msg import String
-
-
-# DAG helpers
-
-def _build_dag(subtasks: List[Dict[str, Any]]) -> nx.DiGraph:
-    """
-    Reconstructs a NetworkX DiGraph from the subtask dependency lists.
-
-    Node  = subtask id
-    Edge A -> B = A must complete before B starts.
-
-    The plan has already been validated upstream (orchestrator + dag_builder);
-    this reconstruction is purely structural, no re-validation is performed.
-    """
-    G = nx.DiGraph()
-
-    for task in subtasks:
-        G.add_node(task["id"], **task)
-
-    for task in subtasks:
-        for dep_id in task["dependencies"]:
-            G.add_edge(dep_id, task["id"])
-
-    return G
-
-
-def _build_waves(G: nx.DiGraph) -> List[List[str]]:
-    """
-    Derives ordered execution waves from the DAG using topological generation.
-
-    Tasks in the same wave have all their dependencies satisfied by earlier
-    waves and may execute in parallel. The wave list is returned as a list
-    of sorted task-id lists so the dispatch order is deterministic.
-    """
-    return [
-        sorted(generation)
-        for generation in nx.topological_generations(G)
-    ]
 
 
 # Feedback parsing
@@ -129,15 +99,15 @@ def _parse_feedback(
 
 class DispatcherNode(Node):
     """
-    Sequences an assigned mission plan into per-wave subtask publications.
+    Releases an assigned mission plan subtask by subtask as dependencies complete.
 
     Lifecycle
     ---------
     1. /mission/assigned_plan arrives  -> _plan_callback
-    2. DAG reconstructed, waves built  -> _start_plan
-    3. Wave published task by task     -> _publish_current_wave
+    2. DAG reconstructed               -> _start_plan
+    3. Ready subtasks published        -> _release_ready
     4. Feedback arrives per subtask    -> _feedback_callback -> _handle_feedback
-    5. Wave complete -> next wave, or plan complete / aborted -> _clear_plan
+    5. Completion releases successors; plan complete / aborted -> _clear_plan
     """
 
     def __init__(self) -> None:
@@ -167,10 +137,12 @@ class DispatcherNode(Node):
         # Internal state
         self._plan_id: Optional[str] = None
         self._task_map: Dict[str, Dict[str, Any]] = {}
-        self._waves: List[List[str]] = []
-        self._current_wave_idx: int = 0
-        self._pending_feedback: Set[str] = set()
+        self._dag: nx.DiGraph = nx.DiGraph()
+        self._groups: Dict[str, frozenset] = {}
+        self._released: Set[str] = set()
+        self._in_flight: Dict[str, str] = {}      # task id -> robot
         self._completed_tasks: Set[str] = set()
+        self._finish_time: Dict[str, float] = {}
 
         self.get_logger().info(
             "DispatcherNode ready. "
@@ -223,70 +195,67 @@ class DispatcherNode(Node):
         plan_id: str,
         subtasks: List[Dict[str, Any]],
     ) -> None:
-        """
-        Initialises dispatcher state for a new plan and triggers the first wave.
-
-        Builds the DAG from the subtask dependency lists and derives execution
-        waves via topological ordering.
-        """
-        dag = _build_dag(subtasks)
-        waves = _build_waves(dag)
-
-        self.get_logger().info(
-            f"[start_plan] Plan {plan_id}: "
-            f"{len(subtasks)} subtask(s) across {len(waves)} wave(s)."
-        )
-
+        """Initialise dispatcher state for a new plan and release the first subtasks."""
         self._plan_id = plan_id
         self._task_map = {t["id"]: t for t in subtasks}
-        self._waves = waves
-        self._current_wave_idx = 0
-        self._pending_feedback = set()
+        self._dag = build_dag(subtasks)
+        self._groups = same_time_groups(subtasks)
+        self._released = set()
+        self._in_flight = {}
         self._completed_tasks = set()
+        self._finish_time = {}
 
-        self._publish_current_wave()
+        self.get_logger().info(
+            f"[start_plan] Plan {plan_id}: {len(subtasks)} subtask(s), "
+            f"{len(set(self._groups.values()))} same_time group(s); event-driven release."
+        )
+        self._release_ready()
 
-    # Wave dispatch
+    # Release
 
-    def _publish_current_wave(self) -> None:
-        """
-        Publishes every subtask in the current wave to /mission/subtask.
+    def _now(self) -> float:
+        return self.get_clock().now().nanoseconds * 1e-9
 
-        Each message carries plan_id, task_id, robot, required_skills, and
-        args so that robot controller nodes have everything they need.
-        """
-        if self._current_wave_idx >= len(self._waves):
-            self.get_logger().info(
-                f"[publish_wave] Plan {self._plan_id} complete. "
-                "All waves dispatched and acknowledged."
+    def _release_ready(self) -> None:
+        """Publish every subtask whose dependencies are complete and whose robot is free."""
+        busy = {r for r in self._in_flight.values() if r}
+        ready = ready_subtasks(
+            self._dag, self._completed_tasks, self._released, busy, self._groups
+        )
+        if stalled(self._dag, self._completed_tasks, self._released, busy, ready):
+            self.get_logger().error(
+                f"[release] Plan {self._plan_id} cannot progress: remaining subtasks "
+                f"{sorted(set(self._task_map) - self._completed_tasks)} can never be "
+                "released (conflicting same_time / robot constraints). Aborting."
             )
             self._clear_plan()
             return
-
-        wave = self._waves[self._current_wave_idx]
-        wave_num = self._current_wave_idx + 1
-        total = len(self._waves)
-
-        self.get_logger().info(
-            f"[publish_wave] Dispatching wave {wave_num}/{total}: {wave}"
-        )
-
-        self._pending_feedback = set(wave)
-
-        for task_id in wave:
+        now = self._now()
+        for task_id in ready:
             task = self._task_map[task_id]
+            for warning in late_within(task, self._finish_time, now):
+                self.get_logger().warn(f"[release] within constraint missed: {warning}")
+            self._released.add(task_id)
+            robot = str(task.get('robot', '') or '')
+            self._in_flight[task_id] = robot
             payload = json.dumps({
                 "plan_id": self._plan_id,
                 "task_id": task["id"],
                 "robot": task.get("robot", ""),
                 "required_skills": task.get("required_skills", []),
                 "args": task.get("args", {}),
+                # No later subtask of this plan is assigned to this robot: the
+                # controller may move it out of the way once this one is done.
+                'last_for_robot': bool(robot) and not any(
+                    str(t.get('robot', '') or '') == robot and tid not in self._released
+                    for tid, t in self._task_map.items()
+                ),
             })
             out = String()
             out.data = payload
             self._subtask_pub.publish(out)
             self.get_logger().info(
-                f"[publish_wave]   -> subtask {task_id} "
+                f"[release]   -> subtask {task_id} "
                 f"(robot={task.get('robot')}, "
                 f"skills={task.get('required_skills')})"
             )
@@ -314,11 +283,10 @@ class DispatcherNode(Node):
         Rules
         -----
         - Feedback for a different plan_id is ignored.
-        - Intermediate stages (stage != "complete") are logged but do not
-          advance the wave.
+        - Intermediate stages (stage != "complete") are logged only.
         - A "failed" status aborts the entire plan immediately.
-        - Once all tasks in the current wave report "complete", the wave
-          index is incremented and the next wave is published.
+        - "complete" for a released subtask frees its robot and releases every
+          subtask that became ready; duplicate or unreleased feedback is ignored.
         """
         if not raw:
             return
@@ -343,8 +311,8 @@ class DispatcherNode(Node):
 
         # Resolve task_id from pending set if the message omitted it
         if task_id is None:
-            if len(self._pending_feedback) == 1:
-                task_id = next(iter(self._pending_feedback))
+            if len(self._in_flight) == 1:
+                task_id = next(iter(self._in_flight))
                 self.get_logger().warn(
                     f"[handle_feedback] Feedback had no task_id; "
                     f"inferred {task_id} from pending set."
@@ -352,7 +320,7 @@ class DispatcherNode(Node):
             else:
                 self.get_logger().warn(
                     "[handle_feedback] Could not resolve task_id from feedback. "
-                    f"Pending: {sorted(self._pending_feedback)}"
+                    f"In flight: {sorted(self._in_flight)}"
                 )
                 return
 
@@ -380,25 +348,31 @@ class DispatcherNode(Node):
             )
             return
 
-        if task_id not in self._pending_feedback:
+        if task_id not in self._in_flight:
             self.get_logger().warn(
-                f"[handle_feedback] Feedback for {task_id} not in current wave. "
-                f"Pending: {sorted(self._pending_feedback)}"
+                f"[handle_feedback] Feedback for {task_id}, which was not released. "
+                f"In flight: {sorted(self._in_flight)}"
             )
             return
 
-        self._pending_feedback.discard(task_id)
+        self._in_flight.pop(task_id)
         self._completed_tasks.add(task_id)
+        self._finish_time[task_id] = self._now()
 
         self.get_logger().info(
-            f"[handle_feedback] Task {task_id} complete. "
-            f"Remaining in wave: {sorted(self._pending_feedback)}"
+            f"[handle_feedback] Task {task_id} complete "
+            f"({len(self._completed_tasks)}/{len(self._task_map)}). "
+            f"In flight: {sorted(self._in_flight)}"
         )
 
-        # Advance to next wave when current wave is fully acknowledged
-        if not self._pending_feedback:
-            self._current_wave_idx += 1
-            self._publish_current_wave()
+        if len(self._completed_tasks) == len(self._task_map):
+            self.get_logger().info(
+                f"[handle_feedback] Plan {self._plan_id} complete. "
+                "All subtasks dispatched and acknowledged."
+            )
+            self._clear_plan()
+            return
+        self._release_ready()
 
     # State reset
 
@@ -406,10 +380,12 @@ class DispatcherNode(Node):
         """Resets all dispatcher state after a plan completes or is aborted."""
         self._plan_id = None
         self._task_map = {}
-        self._waves = []
-        self._current_wave_idx = 0
-        self._pending_feedback = set()
+        self._dag = nx.DiGraph()
+        self._groups = {}
+        self._released = set()
+        self._in_flight = {}
         self._completed_tasks = set()
+        self._finish_time = {}
         self.get_logger().info("[clear_plan] Dispatcher state reset.")
 
 
