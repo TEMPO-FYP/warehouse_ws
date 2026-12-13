@@ -52,3 +52,12 @@ def test_unknown_type_and_dangling_reference_are_rejected():
     errors = _errors(plan)
     assert any('type must be one of' in e for e in errors)
     assert any("'T9'" in e for e in errors)
+
+
+def test_non_string_reference_is_an_error_not_a_crash():
+    """A list or object instead of a subtask id must give feedback, not a TypeError."""
+    plan = _plan(T4={'temporal_constraints': [{'type': 'same_time', 'with': ['T2']},
+                                              {'type': 'same_time', 'with': {'id': 'T2'}}]})
+    errors = _errors(plan)
+    assert len(errors) == 2
+    assert all('not another subtask in this plan' in e for e in errors)

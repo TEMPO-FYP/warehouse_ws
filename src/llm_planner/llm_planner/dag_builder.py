@@ -240,7 +240,7 @@ def validate_temporal_constraints(plan: dict, G: nx.DiGraph) -> list[str]:
                 continue
             other = tc.get("with") if kind == "same_time" else tc.get("after")
             key = "with" if kind == "same_time" else "after"
-            if other not in task_ids or other == tid:
+            if not isinstance(other, str) or other not in task_ids or other == tid:
                 errors.append(
                     f"INVALID_TEMPORAL_CONSTRAINT: task '{tid}' {kind} constraint has "
                     f"'{key}': {other!r}, which is not another subtask in this plan."
