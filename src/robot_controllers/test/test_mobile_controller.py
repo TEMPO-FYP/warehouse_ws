@@ -1669,7 +1669,7 @@ def test_robot_moves_clear_of_the_belt_after_its_last_subtask():
         node._pose_registry['conveyor_belt'] = (-4.50, 11.00, 0.0, (0.0, 0.0, 0.0, 1.0))
         node._pose_registry['conveyor_belt::belt_surface'] = (0.0, 0.0, 0.5, (0.0, 0.0, 0.0, 1.0))
         poses = {
-            'husky_ur5e_1': (-5.84, 12.05, 0.13, (0.0, 0.0, 0.0, 1.0)),  # placed from the north
+            'husky_ur5e_1': (-5.84, 12.05, 0.13, yaw_quat_tuple(-math.pi / 2.0)),  # faces belt
             'husky_ur5e_2': (0.0, -3.0, 0.13, (0.0, 0.0, 0.0, 1.0)),
         }
         node._get_robot_pose = lambda r: poses.get(r)
@@ -1693,7 +1693,7 @@ def test_robot_moves_clear_of_the_belt_after_its_last_subtask():
         _, x, y, yaw, _ = goals[0]
         assert y - 11.0 >= clear - 1e-6                     # stayed on its (north) side
         assert node._occ_map.is_world_free(x, y, clearance_radius=0.72)
-        assert yaw == pytest.approx(math.pi / 2.0)          # facing away from the belt
+        assert yaw == pytest.approx(-math.pi / 2.0)         # keeps its heading: backs out
         assert 'husky_ur5e_1' not in node._clearing_robots
 
         # Already far enough away (or nowhere near a belt): no move.

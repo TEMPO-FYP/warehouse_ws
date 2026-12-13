@@ -1275,7 +1275,10 @@ class MobileRobotController(Node):
         of a `_CLEAR_AFTER_LAST_TASK` fixture (e.g. after placing on, picking from
         or navigating to the conveyor belt). Searches outward on the robot's own
         side first, then the other side, for a collision-free pose clear of other
-        robots and their goals; falls back to the start pose.
+        robots and their goals; falls back to the start pose. The goal keeps the
+        robot's current heading, so it backs straight out instead of turning
+        round next to the fixture (Gazebo run: a 180 degree turn between the belt
+        and the arm mount was stopped by the collision monitor).
         """
         prof = self._profiles[robot]
         clear = self._clear_distance(robot)
@@ -1299,7 +1302,8 @@ class MobileRobotController(Node):
             if math.hypot(px - (cx + t0 * ux), py - (cy + t0 * uy)) >= clear:
                 continue
             side = 1.0 if across >= 0.0 else -1.0
-            target = self._find_clear_pose(robot, axis, t0, side, clear)
+            target = self._find_clear_pose(robot, axis, t0, side, clear,
+                                           yaw=quaternion_to_yaw(*pose[3]))
             self._clearing_robots.add(robot)
             try:
                 if target is not None:
@@ -1331,8 +1335,14 @@ class MobileRobotController(Node):
         t0: float,
         side: float,
         clear: float,
+        yaw: Optional[float] = None,
     ) -> Optional[Tuple[float, float, float]]:
-        """Return a free (x, y, yaw) at least `clear` from the axis; `side` first."""
+        """
+        Return a free (x, y, yaw) at least `clear` from the axis; `side` first.
+
+        The goal yaw is `yaw` (the robot's heading) when given, else facing away
+        from the fixture.
+        """
         cx, cy, ux, uy, _ = axis
         nx, ny = -uy, ux
         prof = self._profiles[robot]
@@ -1352,7 +1362,7 @@ class MobileRobotController(Node):
                         continue
                     if any(math.hypot(x - zx, y - zy) < sep for zx, zy, sep in zones):
                         continue
-                    return x, y, math.atan2(s * ny, s * nx)
+                    return x, y, yaw if yaw is not None else math.atan2(s * ny, s * nx)
         return None
 
     def _clear_idle_robots_near(
