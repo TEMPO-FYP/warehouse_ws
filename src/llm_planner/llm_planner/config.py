@@ -71,6 +71,13 @@ GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.1-flash-lite")
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY")
 GROQ_MODEL = os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b")
 
+# Gemini on Google Cloud Vertex AI (billed to the project, e.g. free-trial credits).
+# Uses Application Default Credentials (gcloud auth application-default login),
+# not an API key; keep the credentials file out of Git and install/.
+VERTEX_PROJECT = os.environ.get("VERTEX_PROJECT")
+VERTEX_LOCATION = os.environ.get("VERTEX_LOCATION", "global")
+VERTEX_MODEL = os.environ.get("VERTEX_MODEL", GEMINI_MODEL)
+
 OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY")
 OPENROUTER_MODEL = os.environ.get("OPENROUTER_MODEL", "openrouter/free")
 OPENROUTER_BASE_URL = os.environ.get(
@@ -83,6 +90,8 @@ def get_default_model(provider: Optional[str] = None) -> str:
     selected = (provider or LLM_PROVIDER or "gemini").strip().lower()
     if selected == "gemini":
         return GEMINI_MODEL
+    if selected == "vertex":
+        return VERTEX_MODEL
     if selected == "groq":
         return GROQ_MODEL
     if selected == "openrouter":

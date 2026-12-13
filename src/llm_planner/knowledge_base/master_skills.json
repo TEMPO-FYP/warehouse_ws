@@ -3,26 +3,155 @@
     {
       "skill_id": "navigate_to",
       "description": "Navigate to a named location or waypoint using path planning.",
-      "inputs": ["location"],
-      "preconditions": ["robot is idle"],
-      "effects": ["robot is at location"],
-      "required_capabilities": ["navigation"]
+      "inputs": [
+        "location"
+      ],
+      "preconditions": [
+        "robot is idle"
+      ],
+      "effects": [
+        "robot is at location"
+      ],
+      "required_capabilities": [
+        "navigation"
+      ],
+      "facts": {
+        "requires": [
+          {
+            "name": "idle",
+            "args": [],
+            "scope": "robot",
+            "default": true
+          }
+        ],
+        "adds": [
+          {
+            "name": "at",
+            "args": [
+              "location"
+            ],
+            "scope": "robot"
+          }
+        ],
+        "removes": [
+          {
+            "name": "at",
+            "args": [
+              "*"
+            ],
+            "scope": "robot"
+          }
+        ]
+      }
     },
     {
       "skill_id": "pick",
       "description": "Pick up a named object using the manipulator.",
-      "inputs": ["object"],
-      "preconditions": ["robot is within reach of object", "gripper is empty"],
-      "effects": ["robot is holding object"],
-      "required_capabilities": ["manipulation"]
+      "inputs": [
+        "object"
+      ],
+      "preconditions": [
+        "robot is within reach of object",
+        "gripper is empty"
+      ],
+      "effects": [
+        "robot is holding object"
+      ],
+      "required_capabilities": [
+        "manipulation"
+      ],
+      "facts": {
+        "requires": [
+          {
+            "name": "in_reach",
+            "args": [
+              "object"
+            ],
+            "scope": "robot"
+          }
+        ],
+        "adds": [
+          {
+            "name": "holding",
+            "args": [
+              "object"
+            ],
+            "scope": "robot",
+            "payload": true
+          }
+        ],
+        "removes": [
+          {
+            "name": "object_at",
+            "args": [
+              "object",
+              "*"
+            ],
+            "scope": "world"
+          }
+        ]
+      }
     },
     {
       "skill_id": "place",
       "description": "Place the currently held object at a target location.",
-      "inputs": ["object", "location"],
-      "preconditions": ["robot is holding object", "robot is at location"],
-      "effects": ["object is at location", "gripper is empty"],
-      "required_capabilities": ["manipulation"]
+      "inputs": [
+        "object",
+        "location"
+      ],
+      "preconditions": [
+        "robot is holding object",
+        "robot is at location"
+      ],
+      "effects": [
+        "object is at location",
+        "gripper is empty"
+      ],
+      "required_capabilities": [
+        "manipulation"
+      ],
+      "facts": {
+        "requires": [
+          {
+            "name": "holding",
+            "args": [
+              "object"
+            ],
+            "scope": "robot",
+            "payload": true
+          },
+          {
+            "name": "at",
+            "args": [
+              "location"
+            ],
+            "scope": "robot"
+          }
+        ],
+        "adds": [
+          {
+            "name": "object_at",
+            "args": [
+              "object",
+              "location"
+            ],
+            "scope": "world"
+          }
+        ],
+        "removes": [
+          {
+            "name": "holding",
+            "args": [
+              "object"
+            ],
+            "scope": "robot",
+            "payload": true
+          }
+        ]
+      }
     }
-  ]
+  ],
+  "facts_schema": {
+    "description": "Machine-readable preconditions/effects used by solver_node to group subtasks into jobs. A fact is {name, args, scope, default?, payload?}. args name the skill inputs; \"*\" matches any value. scope \"robot\" = state carried by the robot (binds the producing and consuming steps to one robot); scope \"world\" = state left in the environment (any robot can use it). default=true marks robot facts every free robot has (never binds). payload=true marks the fact that means the robot carries the object (used for the summed payload check). in_reach(object) is satisfied by at(location) when the location is where the object currently is."
+  }
 }

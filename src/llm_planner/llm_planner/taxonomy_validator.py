@@ -5,7 +5,9 @@ Validates the output of the taxonomy classification LLM against formal structura
 semantic, and mathematical consistency rules.
 """
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
+
+from llm_planner.resource_facts import resource_coupling
 
 # The 7 canonical target subclasses supported in TEMPO
 TARGET_SUBCLASSES = {
@@ -142,4 +144,295 @@ def validate_taxonomy_classification(output: Dict[str, Any]) -> List[str]:
             f"{sorted(TARGET_SUBCLASSES)}."
         )
 
+    return errors
+
+
+def _skill(task: Dict[str, Any]) -> str:
+    skills = task.get("required_skills") or []
+    return skills[0] if skills else ""
+
+
+def assign_legs(subtasks: List[Dict[str, Any]]) -> Dict[str, int]:
+    """
+    Split a subtask DAG into legs and return {subtask id: leg index}.
+
+    A leg is one pick-and-place of one object: a place, the nearest pick of the
+    same object it depends on, and the navigate subtasks that lead to each. An
+    object moved in two hops forms two legs. Subtasks that fit no leg (e.g. a
+    bare navigate with no pick or place after it) are left out.
+    """
+    by_id = {t.get("id"): t for t in subtasks if isinstance(t, dict) and t.get("id")}
+
+    def deps(tid: str) -> List[str]:
+        return [d for d in by_id[tid].get("dependencies") or [] if d in by_id]
+
+    def obj(tid: str) -> Any:
+        return (by_id[tid].get("args") or {}).get("object")
+
+    leg_of: Dict[str, int] = {}
+    places = [tid for tid in by_id if _skill(by_id[tid]) == "place"]
+    for leg, place in enumerate(places):
+        leg_of[place] = leg
+        # Walk back from the place to the pick of the same object.
+        stack, seen = list(deps(place)), set()
+        while stack:
+            tid = stack.pop()
+            if tid in seen or tid in leg_of:
+                continue
+            seen.add(tid)
+            skill = _skill(by_id[tid])
+            if skill == "navigate_to":
+                leg_of[tid] = leg
+                stack.extend(deps(tid))
+            elif skill == "pick" and obj(tid) == obj(place):
+                leg_of[tid] = leg
+                stack.extend(d for d in deps(tid) if _skill(by_id[d]) == "navigate_to")
+    return leg_of
+
+
+def assign_jobs(subtasks: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """
+    Group every subtask into a job (one robot slot) and return {subtask id: job}.
+
+    Legs (``assign_legs``) are jobs ``0..n-1``. The other subtasks form connected
+    groups: a group linked to a leg by a dependency rides with that leg (the
+    latest leg it waits for, else the first leg that waits for it), as the XD
+    solver attaches such steps. A group linked to no leg is a job of its own
+    (``"extra<k>"``), e.g. a bare navigate that still needs a robot.
+
+    The count is never below the solver's job count, so an IA verdict never
+    hands the XD solver more jobs than robots. It can be above it: legs one
+    robot carries together on a tour stay separate legs here (each pickup is a
+    task, so a one-robot tour is TA), while the solver makes them one job.
+    """
+    by_id = {t.get("id"): t for t in subtasks if isinstance(t, dict) and t.get("id")}
+    order = list(by_id)
+    pos = {tid: i for i, tid in enumerate(order)}
+    job_of: Dict[str, Any] = dict(assign_legs(subtasks))
+    preds = {tid: [d for d in by_id[tid].get("dependencies") or [] if d in by_id]
+             for tid in order}
+    succs: Dict[str, List[str]] = {tid: [] for tid in order}
+    for tid in order:
+        for d in preds[tid]:
+            succs[d].append(tid)
+    extra = 0
+    for start in order:
+        if start in job_of:
+            continue
+        group, stack = [], [start]
+        while stack:
+            tid = stack.pop()
+            if tid in group or tid in job_of:
+                continue
+            group.append(tid)
+            stack.extend(preds[tid] + succs[tid])
+        before = [d for t in group for d in preds[t] if d in job_of]
+        after = [n for t in group for n in succs[t] if n in job_of]
+        if before:
+            job = job_of[max(before, key=pos.get)]
+        elif after:
+            job = job_of[min(after, key=pos.get)]
+        else:
+            job, extra = f"extra{extra}", extra + 1
+        for tid in group:
+            job_of[tid] = job
+    return job_of
+
+
+def cross_leg_dependencies(subtasks: List[Dict[str, Any]]) -> List[tuple]:
+    """Return (subtask, dependency) pairs whose two ends lie in different legs."""
+    leg_of = assign_legs(subtasks)
+    pairs = []
+    for task in subtasks:
+        tid = task.get("id") if isinstance(task, dict) else None
+        if tid not in leg_of:
+            continue
+        for dep in task.get("dependencies") or []:
+            if dep in leg_of and leg_of[dep] != leg_of[tid]:
+                pairs.append((tid, dep))
+    return pairs
+
+
+def qualified_robot_count(fleet: Dict[str, Any]) -> int:
+    """Sum the counts of fleet robot types that can manipulate (pick and place)."""
+    total = 0
+    for spec in (fleet or {}).values():
+        if not isinstance(spec, dict):
+            continue
+        caps = spec.get("capabilities")
+        if caps is None or "manipulation" in caps:
+            total += int(spec.get("count", 0) or 0)
+    return total
+
+
+def _job_needs(subtasks: List[Dict[str, Any]], job_of: Dict[str, Any],
+               objects: Optional[Dict[str, Any]]) -> Dict[Any, Dict[str, Any]]:
+    """Per job: does it pick/place, does it travel, the heaviest object it picks."""
+    needs: Dict[Any, Dict[str, Any]] = {}
+    for task in subtasks:
+        tid = task.get("id") if isinstance(task, dict) else None
+        if tid not in job_of:
+            continue
+        need = needs.setdefault(job_of[tid], {"manipulation": False, "navigation": False,
+                                              "weight_kg": 0.0})
+        skill = _skill(task)
+        if skill in ("pick", "place"):
+            need["manipulation"] = True
+        elif skill == "navigate_to":
+            need["navigation"] = True
+        name = (task.get("args") or {}).get("object")
+        meta = (objects or {}).get(name) if skill == "pick" else None
+        if isinstance(meta, dict) and isinstance(meta.get("weight_kg"), (int, float)):
+            need["weight_kg"] = max(need["weight_kg"], float(meta["weight_kg"]))
+    return needs
+
+
+def _can_do(spec: Dict[str, Any], need: Dict[str, Any]) -> bool:
+    caps = spec.get("capabilities")
+    if caps is not None:
+        if need["manipulation"] and "manipulation" not in caps:
+            return False
+        if need["navigation"] and "navigation" not in caps:
+            return False              # a stationary arm cannot do a leg that travels
+    payload = spec.get("payload_capacity_kg")
+    return not (isinstance(payload, (int, float)) and need["weight_kg"] > payload)
+
+
+def match_jobs_to_robots(
+    subtasks: List[Dict[str, Any]],
+    fleet: Dict[str, Any],
+    objects: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """
+    Give each job (``assign_jobs``) a different robot that can do it, as far as possible.
+
+    A robot can take a job when it has ``manipulation`` for a pick/place,
+    ``navigation`` for a job that travels, and a payload of at least the heaviest
+    object the job picks (``objects[name]["weight_kg"]``; skipped when unknown).
+    Robot types are expanded by ``count`` and matched by augmenting paths.
+
+    :return: ``{"jobs": n, "matched": m, "robots": robots able to do some job,
+        "unfit": [jobs no robot type can do]}``.
+    """
+    job_of = assign_jobs(subtasks)
+    needs = _job_needs(subtasks, job_of, objects)
+    robots = [spec for spec in (fleet or {}).values() if isinstance(spec, dict)
+              for _ in range(int(spec.get("count", 0) or 0))]
+    able = {job: [r for r, spec in enumerate(robots) if _can_do(spec, need)]
+            for job, need in needs.items()}
+    owner: Dict[int, Any] = {}
+
+    def augment(job: Any, seen: set) -> bool:
+        for r in able[job]:
+            if r in seen:
+                continue
+            seen.add(r)
+            if r not in owner or augment(owner[r], seen):
+                owner[r] = job
+                return True
+        return False
+
+    matched = sum(1 for job in needs if augment(job, set()))
+    return {
+        "jobs": len(needs),
+        "matched": matched,
+        "robots": len({r for rs in able.values() for r in rs}),
+        "unfit": [job for job, rs in able.items() if not rs],
+    }
+
+
+def cross_job_temporal_constraints(subtasks: List[Dict[str, Any]]) -> List[tuple]:
+    """Return (subtask, other) pairs a temporal constraint ties across two jobs."""
+    job_of = assign_jobs(subtasks)
+    pairs = []
+    for task in subtasks:
+        tid = task.get("id") if isinstance(task, dict) else None
+        tcs = task.get("temporal_constraints") if tid in job_of else None
+        for tc in tcs if isinstance(tcs, list) else []:
+            if not isinstance(tc, dict):
+                continue
+            other = tc.get("with") if tc.get("type") == "same_time" else tc.get("after")
+            if isinstance(other, str) and other in job_of and job_of[other] != job_of[tid]:
+                pairs.append((tid, other))
+    return pairs
+
+
+def validate_against_plan(
+    output: Dict[str, Any],
+    subtasks: List[Dict[str, Any]],
+    fleet: Optional[Dict[str, Any]] = None,
+    shared_resources: Optional[Dict[str, Any]] = None,
+    objects: Optional[Dict[str, Any]] = None,
+) -> List[str]:
+    """
+    Check a schema-valid classification against the subtask DAG it classifies.
+
+    - SR missions (given the fleet): IA exactly when every job (``assign_jobs``:
+      legs, plus subtasks linked to no leg) can get its own robot able to do it
+      (``match_jobs_to_robots``; object weights from ``objects``) and
+      no shared resource is over capacity (the XD solver treats an over-capacity
+      resource as time-extended: under IA its limit covers the whole mission).
+    - ND is impossible when a dependency links two different legs, a temporal
+      constraint ties two jobs, or the shared-resource facts show coupling
+      (``exceeds_capacity`` or ``congested``): the ND solver ignores all three.
+    - Under IA every leg has its own robot, so dependencies between legs couple
+      different robots: IA with ID is contradictory.
+    """
+    axes = (output.get("output_classification") or {}).get("axes") or {}
+    th, dep = axes.get("time_horizon"), axes.get("dependency")
+    errors: List[str] = []
+    if fleet is not None and axes.get("task_model") == "SR":
+        fit = match_jobs_to_robots(subtasks, fleet, objects)
+        n_jobs, matched = fit["jobs"], fit["matched"]
+        over = sorted(
+            str(r.get("name", "resource"))
+            for r in (shared_resources or {}).get("resources", []) or []
+            if isinstance(r, dict) and r.get("exceeds_capacity")
+        )
+        if n_jobs and fit["robots"]:
+            all_fit = matched == n_jobs
+            expected = "IA" if all_fit and not over else "TA"
+            if th != expected:
+                if over and all_fit:
+                    why = (f"shared resource(s) {over} have exceeds_capacity = true, so the "
+                           f"legs needing them must take turns -> TA (step 3 exception)")
+                elif all_fit:
+                    why = (f"the plan has {n_jobs} single-robot jobs (legs, plus tasks "
+                           f"linked to no leg) and each can get its own qualified robot: "
+                           f"{n_jobs} <= {fit['robots']} -> IA (step 3 rule)")
+                else:
+                    why = (f"the plan has {n_jobs} single-robot jobs (legs, plus tasks "
+                           f"linked to no leg) but at most {matched} of them can each get "
+                           f"their own qualified robot (one that can pick and place, travel "
+                           f"if the leg travels, and lift its object): {n_jobs} > {matched} "
+                           f"-> TA (step 3 rule)")
+                errors.append(
+                    f"PLAN_CONTRADICTION: time_horizon '{th}' but {why}. Keep step 3's "
+                    f"count and make step 4 and the axes consistent with it."
+                )
+    cross = cross_leg_dependencies(subtasks)
+    if dep == "ND" and cross:
+        listed = ", ".join(f"{t} depends on {d}" for t, d in cross)
+        errors.append(
+            f"PLAN_CONTRADICTION: dependency 'ND' but the subtask DAG links different legs "
+            f"({listed}). A dependency between two legs is never ND: re-read step 4."
+        )
+    timed = cross_job_temporal_constraints(subtasks)
+    if dep == "ND" and timed:
+        listed = ", ".join(f"{t} with {o}" for t, o in timed)
+        errors.append(
+            f"PLAN_CONTRADICTION: dependency 'ND' but temporal_constraints tie different "
+            f"jobs ({listed}). Timing between two robots' tasks is XD: re-read step 4."
+        )
+    if dep == "ND" and resource_coupling(shared_resources or {}):
+        errors.append(
+            "PLAN_CONTRADICTION: dependency 'ND' but the shared_resources facts show a "
+            "resource with exceeds_capacity = true or a zone with congested = true. Robots "
+            "competing for the environment is XD: re-read step 4."
+        )
+    if th == "IA" and dep == "ID":
+        errors.append(
+            "PLAN_CONTRADICTION: 'IA' with 'ID'. Under IA every leg has its own robot, so "
+            "dependencies between legs are cross-schedule (XD); ID only arises under TA."
+        )
     return errors

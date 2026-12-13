@@ -3,12 +3,12 @@ taxonomy_prompt_builder.py
 
 Builds the prompt and provides context for Stage 2: Taxonomy Classification.
 Injects the complete Korsah taxonomy axes definitions, criteria for all 7 target
-subclasses, and all 7 benchmark Chain-of-Thought exemplars into the LLM context.
+subclasses, and all benchmark Chain-of-Thought exemplars (at least one per subclass) into the LLM context.
 """
 
 import json
 import os
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from llm_planner.config import get_knowledge_base_dir
 
@@ -44,8 +44,8 @@ You must follow these strict rules:
 1. Follow a 4-step Chain of Thought before writing the output classification:
    - step_1_robot_model: Determine if robots are Single-Task (ST) or Multi-Task (MT). By TEMPO system formulation, all robots in the fleet are ST (capable of executing at most one subtask at any instant).
    - step_2_task_model: Determine if subtasks are Single-Robot (SR) or Multi-Robot (MR). Compare the weight of each object against the individual payload capacities of the qualified robots in the fleet. If any object weight strictly exceeds the maximum individual payload capacity of any single robot, moving it strictly requires a synchronized coalition of >= 2 robots -> MR. If all objects can be handled by an individual robot -> SR.
-   - step_3_time_horizon: Determine if allocation is Instantaneous Assignment (IA) or Time-Extended Assignment (TA). If all independent task chains can be assigned concurrently to available qualified robots without multi-trip backlogs or capacity bottlenecks -> IA. If the number of independent chains exceeds available qualified robots or capacity bottlenecks force robots to plan sequential trips over time -> TA.
-   - step_4_dependency: Determine if task execution has No Dependencies (ND), In-Schedule Dependencies (ID), Cross-Schedule Dependencies (XD), or Complex Dependencies (CD). If independent subtask chains return to origin with zero cross-robot coupling -> ND. If a robot performs multi-stop routing tours where the visit order within that robot's schedule affects travel cost -> ID. If tasks are linked by inter-robot precedence constraints or multi-robot coalition synchronization -> XD.
+   - step_3_time_horizon: Determine if allocation is Instantaneous Assignment (IA) or Time-Extended Assignment (TA) by counting. (a) Count the legs: a leg is one pick-and-place of one object (its navigate, pick, navigate and place subtasks). An object moved in two hops is two legs. A dependency between two legs, even one that makes a leg start only after another ends, does NOT merge them into one leg. (b) Count the robots the legs need: 1 per single-robot (SR) leg; for a multi-robot (MR) leg, the coalition size step 2 found for it. (c) Count the qualified robots, summed over all qualified robot types in the fleet. A robot is qualified for a leg when it can pick and place, can travel (a stationary arm, without navigation, qualifies only for a leg with no navigate_to) and its payload is at least the leg's object weight; a navigate-only task linked to no leg needs its own robot too (any robot that can navigate). If the robots needed by all legs together <= the qualified robots, and each leg can be given a different robot qualified for it -> IA (every leg can be given its own robot or coalition in one assignment, even if dependencies make some legs wait). If they exceed the qualified robots -> TA (some robot must do more than one leg, one after the other). (d) Exception: if the shared_resources facts show a resource with exceeds_capacity = true (e.g. more legs need the single-lane ramp than its capacity), those legs must use it one after another over time -> TA, even when the robots needed <= the qualified robots (under IA a capacity limit applies to the whole mission at once).
+   - step_4_dependency: Determine if task execution has No Dependencies (ND), In-Schedule Dependencies (ID), Cross-Schedule Dependencies (XD), or Complex Dependencies (CD). If independent subtask chains return to origin with zero cross-robot coupling -> ND. If a robot performs multi-stop routing tours where the visit order within that robot's schedule affects travel cost -> ID. If tasks are linked by inter-robot precedence constraints or multi-robot coalition synchronization, or a subtask carries temporal_constraints (same_time / within) linking two different objects' chains, or the shared_resources facts show a resource with exceeds_capacity = true or an interference zone with congested = true (robots compete for the environment) -> XD. Consistency with step 3: under IA every leg has its own robot, so a dependency between two legs always couples two robots' schedules -> XD, never ID; ID only arises under TA, when one robot does dependent legs or a multi-stop tour itself.
 
 2. The output subclass string must strictly be composed of the 4 axes values:
    subclass = "<dependency>[<robot_model>-<task_model>-<time_horizon>]"
@@ -67,7 +67,7 @@ TAXONOMY_OUTPUT_SCHEMA = """{
   "chain_of_thought": {
     "step_1_robot_model": "<reasoning for ST or MT>",
     "step_2_task_model": "<numerical reasoning for SR or MR comparing object weights to robot payload capacities>",
-    "step_3_time_horizon": "<temporal horizon reasoning comparing independent task chains to available qualified robots>",
+    "step_3_time_horizon": "<count the legs, the robots they need and the qualified robots: IA if needed <= qualified, else TA>",
     "step_4_dependency": "<dependency reasoning analyzing disjointness, routing tours, or precedence/synchronization>"
   },
   "output_classification": {
@@ -105,8 +105,8 @@ def build_axes_reference_block(axes_data: Dict[str, Any]) -> str:
 
 
 def build_exemplars_reference_block(exemplars: List[Dict[str, Any]]) -> str:
-    """Formats all 7 benchmark exemplars showing the 4-step Chain of Thought."""
-    lines = ["=== REFERENCE BENCHMARK EXEMPLARS (1 PER SUBCLASS) ==="]
+    """Formats all benchmark exemplars showing the 4-step Chain of Thought."""
+    lines = ["=== REFERENCE BENCHMARK EXEMPLARS ==="]
 
     for i, ex in enumerate(exemplars, 1):
         lines.append(f"\n========== EXEMPLAR {i}: {ex.get('name', ex.get('id'))} ==========")
@@ -129,10 +129,11 @@ def build_taxonomy_prompt(
     objects: Dict[str, Any],
     axes_data: Dict[str, Any] = None,
     exemplars: List[Dict[str, Any]] = None,
+    shared_resources: Optional[Dict[str, Any]] = None,
 ) -> str:
     """
     Assembles the complete taxonomy classification prompt including the full taxonomy
-    definitions, all 7 benchmark exemplars, the output schema, and the candidate mission.
+    definitions, all benchmark exemplars, the output schema, and the candidate mission.
     """
     if axes_data is None:
         axes_data = load_taxonomy_axes()
@@ -147,6 +148,8 @@ def build_taxonomy_prompt(
         "fleet": fleet,
         "objects": objects,
     }
+    if shared_resources:
+        candidate_input["shared_resources"] = shared_resources
 
     return f"""{axes_block}
 
@@ -157,7 +160,7 @@ Output ONLY raw JSON matching this structure:
 {TAXONOMY_OUTPUT_SCHEMA}
 
 === CANDIDATE MISSION TO CLASSIFY ===
-Analyze the following subtasks, robot fleet specifications, and object weights:
+Analyze the following subtasks, robot fleet specifications, object weights, and shared-resource facts (if present):
 {json.dumps(candidate_input, indent=2)}
 
 Perform the 4-step Chain of Thought and output ONLY the raw JSON classification:

@@ -80,6 +80,9 @@ def validate_plan(
     Check 6: Entity grounding validation.
              Any 'object' in args must exist in grounded_entities['objects'].
              Any 'location' in args must exist in grounded_entities['locations'].
+
+    Check 7: Optional temporal_constraints are well formed.
+             See validate_temporal_constraints().
     """
     errors = []
 
@@ -192,4 +195,73 @@ def validate_plan(
                     f"Valid grounded locations: {sorted(valid_locations)}"
                 )
 
+    # Check 7, optional temporal constraints.
+    errors.extend(validate_temporal_constraints(plan, G))
+
+    return errors
+
+
+TEMPORAL_TYPES = ("same_time", "within")
+
+
+def validate_temporal_constraints(plan: dict, G: nx.DiGraph) -> list[str]:
+    """
+    Validates the optional per-subtask "temporal_constraints" list.
+
+    Allowed entries (on subtask q):
+      {"type": "same_time", "with": "<p>"}
+          q and p start together. p and q must not be linked by a dependency
+          path (one cannot both wait for and start with the other).
+      {"type": "within", "after": "<p>", "max_gap_s": <number >= 0>}
+          q starts at most max_gap_s seconds after p finishes. p must also be
+          listed in q's dependencies (within = "after p, but not too late").
+    """
+    errors = []
+    task_ids = {t["id"] for t in plan["subtasks"]}
+    acyclic = nx.is_directed_acyclic_graph(G)
+
+    for task in plan["subtasks"]:
+        tcs = task.get("temporal_constraints")
+        if tcs is None:
+            continue
+        tid = task["id"]
+        if not isinstance(tcs, list):
+            errors.append(
+                f"INVALID_TEMPORAL_CONSTRAINT: task '{tid}' temporal_constraints must be a list."
+            )
+            continue
+        for tc in tcs:
+            kind = tc.get("type") if isinstance(tc, dict) else None
+            if kind not in TEMPORAL_TYPES:
+                errors.append(
+                    f"INVALID_TEMPORAL_CONSTRAINT: task '{tid}' has constraint {tc!r}; "
+                    f"type must be one of {list(TEMPORAL_TYPES)}."
+                )
+                continue
+            other = tc.get("with") if kind == "same_time" else tc.get("after")
+            key = "with" if kind == "same_time" else "after"
+            if not isinstance(other, str) or other not in task_ids or other == tid:
+                errors.append(
+                    f"INVALID_TEMPORAL_CONSTRAINT: task '{tid}' {kind} constraint has "
+                    f"'{key}': {other!r}, which is not another subtask in this plan."
+                )
+                continue
+            if kind == "same_time":
+                if acyclic and (nx.has_path(G, tid, other) or nx.has_path(G, other, tid)):
+                    errors.append(
+                        f"INVALID_TEMPORAL_CONSTRAINT: task '{tid}' must start at the same "
+                        f"time as '{other}', but one depends on the other."
+                    )
+            else:
+                gap = tc.get("max_gap_s")
+                if isinstance(gap, bool) or not isinstance(gap, (int, float)) or gap < 0:
+                    errors.append(
+                        f"INVALID_TEMPORAL_CONSTRAINT: task '{tid}' within constraint needs "
+                        f"'max_gap_s' >= 0, got {gap!r}."
+                    )
+                if other not in (task.get("dependencies") or []):
+                    errors.append(
+                        f"INVALID_TEMPORAL_CONSTRAINT: task '{tid}' must start within "
+                        f"{gap} s after '{other}', so '{other}' must also be in its dependencies."
+                    )
     return errors

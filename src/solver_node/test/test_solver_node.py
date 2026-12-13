@@ -118,6 +118,33 @@ class TestSolverNode(unittest.TestCase):
         assert payload['output']['solver_method'] == 'naive_chain_allocation'
         assert payload['output']['subtasks'][0]['robot'] == 'r1'
 
+    def test_xd_subclass_routes_to_milp_solver(self):
+        manip = {'skills': ['navigate_to', 'pick', 'place'],
+                 'specs': {'payload_capacity_kg': 10.0, 'speed_m_s': 1.0}}
+        payload = self._publish({
+            'status': 'ok',
+            'itax_subclass': 'XD[ST-SR-IA]',
+            'fleet': {'r1': manip, 'r2': manip},
+            'plan': {'plan_id': 'p_xd', 'subtasks': [
+                {'id': 'T1', 'required_skills': ['pick'],
+                 'args': {'object': 'red'}, 'dependencies': []},
+                {'id': 'T2', 'required_skills': ['place'],
+                 'args': {'object': 'red', 'location': 'x'}, 'dependencies': ['T1']},
+                {'id': 'T3', 'required_skills': ['pick'],
+                 'args': {'object': 'blue'}, 'dependencies': []},
+                {'id': 'T4', 'required_skills': ['place'],
+                 'args': {'object': 'blue', 'location': 'x'}, 'dependencies': ['T3', 'T2']},
+            ]},
+        })
+        out = payload['output']
+        assert out['status'] == 'ok', out.get('reason')
+        assert out['solver_method'] == 'milp_highs_makespan'
+        assert out['cross_edges'] == [['T2', 'T4']]
+        robots = {st['id']: st['robot'] for st in out['subtasks']}
+        assert robots['T1'] == robots['T2'] != robots['T3'] == robots['T4']
+        assert out['cost_matrix']['rows'] == ['job_0(red)', 'job_1(blue)']
+        assert 'makespan_s' in out and 'schedule' in out
+
     def test_hungarian_infeasible_is_reported(self):
         payload = self._publish({
             'status': 'ok',

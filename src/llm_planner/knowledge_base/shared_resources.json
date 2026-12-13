@@ -1,0 +1,29 @@
+{
+  "description": "Environment-level sources of cross-schedule (XD) coupling. Read by llm_planner (to show Stage 2 the facts) and by solver_node (to build Mazzola side rows, conflict rows and interference delays). Under instantaneous assignment (IA) every limit applies to the whole mission at once, not to time windows.",
+  "resources": [
+    {
+      "name": "ramp",
+      "description": "Single-lane 12-degree ramp between the ground floor and the mezzanine.",
+      "capacity": 1,
+      "used_when": {"route_between_levels": ["ground", "mezzanine"]}
+    }
+  ],
+  "conflicts": [],
+  "conflicts_format": {
+    "name": "<conflict name>",
+    "visits_zone": "<zone id>",
+    "robot_types": ["<robot_type>", "<robot_type>"],
+    "meaning": "Two robots of the listed types must not both work in the zone in the same mission."
+  },
+  "interference_zones": [
+    {
+      "name": "conveyor_station",
+      "description": "Narrow sorting station around the conveyor belt and arm base; robots working there at the same time slow each other down.",
+      "visits_zone": "conveyor_station",
+      "delay_s": [0, 15, 40]
+    }
+  ],
+  "interference_format": {
+    "delay_s": "delay_s[n-1] = extra seconds for each job when n jobs use the zone (convex, non-decreasing; the last slope is extended)."
+  }
+}

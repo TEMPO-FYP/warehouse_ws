@@ -30,11 +30,11 @@
       "description": "Defines whether task allocation is instantaneous for immediate execution (IA) or time-extended planning over a future schedule (TA).",
       "values": {
         "IA": {
-"definition": "Instantaneous assignment: Allocation decisions are made in one immediate assignment event rather than being revised over a future schedule; an assigned task may still contain sequential subtasks or precedence constraints.",
+          "definition": "Instantaneous assignment: every leg (one pick-and-place of one object) can be given its own robot or coalition in one immediate assignment event, i.e. the robots needed by all legs together <= the qualified robots. A robot is qualified for a leg when it can pick and place, can travel there (a stationary arm only for a leg with no travel) and can lift the leg's object. An assigned leg may still contain sequential subtasks or wait on precedence constraints. A shared resource whose capacity the legs exceed (exceeds_capacity = true) rules IA out: under IA a capacity limit applies to the whole mission at once.",
           "example": "2 pickup tasks dispatched concurrently to 2 idle mobile robots with no sequential backlog or capacity bottlenecks."
         },
         "TA": {
-          "definition": "Time-extended assignment: Tasks must be scheduled over time into a sequence or queue, due to task backlogs (|tasks| > |robots|), capacity bottlenecks forcing sequential trips, or multi-stop routing tours.",
+          "definition": "Time-extended assignment: the robots needed by all legs together exceed the qualified robots, so some robot must do several legs in sequence over time (task backlogs, capacity bottlenecks forcing sequential trips, or multi-stop routing tours, or a shared resource such as the single-lane ramp needed by more legs than its capacity, so they must use it in turn).",
           "example": "3 boxes need to be moved by 2 robots, requiring at least one robot to execute a subsequent trip over time."
         }
       }
@@ -67,7 +67,7 @@
       "name": "No-Dependency Single-Task Single-Robot Instantaneous Assignment",
       "complexity": "Polynomial, O(mn^2) or O(n^3)",
       "theoretical_formulation": "Linear Sum Assignment Problem (LSAP) (Votaw and Orden, 1952)",
-      "criteria": "All tasks are SR (object weight <= single robot capacity), |qualified robots| >= |tasks| (all tasks executable concurrently), robots are ST, and no precedence or routing dependencies link the subtasks.",
+      "criteria": "All tasks are SR (object weight <= single robot capacity), the legs (one pick-and-place each) need no more robots than are qualified (|legs| <= |qualified robots|, so each leg can be given its own robot), robots are ST, and no precedence or routing dependencies link the legs.",
       "optimization_target": "Minimizing total makespan or aggregate transit cost for one-to-one simultaneous dispatch."
     },
     "ND[ST-SR-TA]": {
@@ -75,7 +75,7 @@
       "name": "No-Dependency Single-Task Single-Robot Time-Extended Assignment",
       "complexity": "Polynomial, O(mn^2) or O(n^3)",
       "theoretical_formulation": "Can be reformulated as Linear Sum Assignment Problem (LSAP) (Korsah et al., 2013)",
-      "criteria": "Tasks are independent and each is executable by a single robot with no cross-schedule or in-schedule routing dependencies, but the number of tasks exceeds available qualified robots (|tasks| > |qualified robots|) or capacity bottlenecks force robots to plan sequential trips over time.",
+      "criteria": "Legs are independent and each is executable by a single robot with no cross-schedule or in-schedule routing dependencies, but the legs need more robots than are qualified (|legs| > |qualified robots|), so some robot must do several legs in sequence over time.",
       "optimization_target": "Minimizing schedule makespan or weighted completion time across robot job queues."
     },
     "ID[ST-SR-TA]": {
@@ -83,7 +83,7 @@
       "name": "In-Schedule Dependency Single-Task Single-Robot Time-Extended Assignment",
       "complexity": "NP-hard",
       "theoretical_formulation": "Multiple Traveling Salesman Problem (m-TSP) (Bektas, 2006) / Vehicle Routing Problem (VRP) (Toth and Vigo, 2001) / Scheduling on unrelated machines to minimize weighted sum of completion times (R || sum w_j C_j) (Brucker, 2011; Bruno et al., 1974)",
-      "criteria": "A robot performs multi-stop routing tours (e.g. visiting multiple pickup locations before returning to drop-off or base), where the execution cost/time depends on the permutation/ordering of visits within that robot's individual schedule.",
+      "criteria": "A robot performs multi-stop routing tours (e.g. visiting multiple pickup locations before returning to drop-off or base), where the execution cost/time depends on the permutation/ordering of visits within that robot's individual schedule. Only under TA (|legs| > |qualified robots|): with a robot for every leg, no robot does a tour of several legs.",
       "optimization_target": "Minimizing cumulative tour distance or travel time across multi-stop routes."
     },
     "XD[ST-SR-IA]": {
@@ -91,15 +91,15 @@
       "name": "Cross-Schedule Dependency Single-Task Single-Robot Instantaneous Assignment",
       "complexity": "NP-hard",
       "theoretical_formulation": "Assignment Problem with Side Constraints (APSC) (Mazzola and Neebe, 1986)",
-      "criteria": "Tasks are executable by individual robots and can be dispatched concurrently, but inter-task precedence or cross-robot ordering constraints link the completion of a task on one robot's schedule to the start of a task on another robot's schedule.",
-      "optimization_target": "Satisfying inter-robot precedence constraints while minimizing overall completion time."
+      "criteria": "Each leg is executable by an individual robot and can be given its own robot in one assignment (|legs| <= |qualified robots|), even when a dependency makes one leg wait for another (the plan may then form one unbroken chain), but inter-leg precedence or cross-robot ordering constraints link the completion of a task on one robot's schedule to the start of a task on another robot's schedule, tasks on different robots must start simultaneously or within a bounded time gap (temporal_constraints), or several robots' tasks contend for a shared capacity-limited resource (e.g. the single-lane ramp between floors).",
+      "optimization_target": "Satisfying inter-robot precedence and shared-resource side constraints while minimizing overall completion time (makespan)."
     },
     "XD[ST-SR-TA]": {
       "canonical_notation": "XD[ST-SR-TA]",
       "name": "Cross-Schedule Dependency Single-Task Single-Robot Time-Extended Assignment",
       "complexity": "NP-hard",
       "theoretical_formulation": "Scheduling, with precedence constraints, on unrelated machines to minimize weighted sum of completion times (R | prec | sum w_j C_j) (Brucker, 2001; Lenstra and Rinnooy Kan, 1978) / Vehicle Routing Problems with precedence or synchronization constraints (Bredström and Rönnqvist, 2007, 2008)",
-      "criteria": "Tasks require multi-trip time-extended scheduling (|tasks| > |robots| or capacity limits) AND possess cross-schedule precedence dependencies linking different robots' temporal schedules.",
+      "criteria": "The legs need more robots than are qualified (|legs| > |qualified robots|), so some robots do several legs in sequence over time, AND cross-schedule precedence dependencies link different robots' temporal schedules.",
       "optimization_target": "Minimizing total schedule makespan under multi-trip robot routing and inter-robot temporal precedence."
     },
     "XD[ST-MR-IA]": {

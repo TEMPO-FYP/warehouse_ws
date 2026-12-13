@@ -3,7 +3,7 @@ taxonomy_classifier.py
 
 Stage 2: Taxonomy Classification Module for TEMPO.
 Classifies a validated subtask DAG into one of the 7 target iTax subclasses
-using full in-context taxonomy definitions and 7 benchmark CoT exemplars,
+using full in-context taxonomy definitions and benchmark CoT exemplars (at least one per subclass),
 accompanied by automated consistency validation and retry handling.
 """
 
@@ -28,7 +28,10 @@ from llm_planner.taxonomy_prompt_builder import (
     load_taxonomy_axes,
     load_taxonomy_exemplars,
 )
-from llm_planner.taxonomy_validator import validate_taxonomy_classification
+from llm_planner.taxonomy_validator import (
+    validate_against_plan,
+    validate_taxonomy_classification,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -183,7 +186,7 @@ class TaxonomyClassificationResult:
 class TaxonomyClassifier:
     """
     Taxonomy classification orchestrator for TEMPO Stage 2.
-    Preloads and caches formal axes definitions and the 7 canonical CoT exemplars.
+    Preloads and caches formal axes definitions and the canonical CoT exemplars.
     """
 
     def __init__(
@@ -209,6 +212,7 @@ class TaxonomyClassifier:
         subtasks: List[Dict[str, Any]],
         objects: Dict[str, Any],
         fleet: Optional[Dict[str, Any]] = None,
+        shared_resources: Optional[Dict[str, Any]] = None,
     ) -> TaxonomyClassificationResult:
         """
         Classifies a candidate subtask DAG into an iTax subclass using full in-context
@@ -223,6 +227,7 @@ class TaxonomyClassifier:
             objects=active_objects,
             axes_data=self.axes_data,
             exemplars=self.exemplars,
+            shared_resources=shared_resources,
         )
 
         messages: List[Dict[str, str]] = [
@@ -257,6 +262,11 @@ class TaxonomyClassifier:
 
             # 2. Taxonomy output validation
             current_errors = validate_taxonomy_classification(parsed)
+            if not current_errors:
+                # 3. Consistency with the subtask DAG being classified
+                current_errors = validate_against_plan(
+                    parsed, subtasks, active_fleet, shared_resources, active_objects
+                )
 
             if not current_errors:
                 out_class = parsed.get("output_classification", {})
@@ -324,6 +334,7 @@ def classify_taxonomy(
     client: Optional[Any] = None,
     model: Optional[str] = None,
     max_retries: Optional[int] = None,
+    shared_resources: Optional[Dict[str, Any]] = None,
 ) -> TaxonomyClassificationResult:
     """
     Classifies a subtask DAG into an iTax subclass using a configured or cached classifier.
@@ -334,12 +345,14 @@ def classify_taxonomy(
             model=model,
             max_retries=max_retries if max_retries is not None else MAX_RETRIES,
         )
-        return classifier.classify(subtasks, objects=objects, fleet=fleet)
+        return classifier.classify(subtasks, objects=objects, fleet=fleet,
+                                   shared_resources=shared_resources)
 
     global _default_taxonomy_classifier
     if _default_taxonomy_classifier is None:
         _default_taxonomy_classifier = TaxonomyClassifier()
-    return _default_taxonomy_classifier.classify(subtasks, objects=objects, fleet=fleet)
+    return _default_taxonomy_classifier.classify(subtasks, objects=objects, fleet=fleet,
+                                                 shared_resources=shared_resources)
 
 
 if __name__ == "__main__":

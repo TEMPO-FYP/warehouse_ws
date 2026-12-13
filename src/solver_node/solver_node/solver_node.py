@@ -21,6 +21,8 @@ from solver_node.world_model import (
     resolve_scene_graph_path,
     WorldModel,
 )
+from solver_node.xd_builders import load_shared_resources
+from solver_node.xd_st_sr_ia import solve_xd_st_sr_ia
 from std_msgs.msg import String
 from tf2_msgs.msg import TFMessage
 
@@ -31,6 +33,7 @@ SolverFn = Callable[[List[Dict[str, Any]], Any, WorldModel, CostModelConfig], So
 # Deterministic iTax subclass -> solver routing (the LLM never picks the solver).
 SOLVER_REGISTRY: Dict[str, SolverFn] = {
     'ND[ST-SR-IA]': solve_nd_st_sr_ia,
+    'XD[ST-SR-IA]': solve_xd_st_sr_ia,
 }
 
 
@@ -66,6 +69,8 @@ class SolverNode(Node):
         self.declare_parameter('place_time_s', 25.0)
         self.declare_parameter('navigate_overhead_s', 5.0)
         self.declare_parameter('stationary_reach_m', 1.07)
+        self.declare_parameter('shared_resources_path', '')
+        self.declare_parameter('milp_time_limit_s', 10.0)
 
         p = self.get_parameter
         self.cost_cfg = CostModelConfig(
@@ -73,6 +78,8 @@ class SolverNode(Node):
             place_time_s=float(p('place_time_s').value),
             navigate_overhead_s=float(p('navigate_overhead_s').value),
             stationary_reach_m=float(p('stationary_reach_m').value),
+            shared_resources=load_shared_resources(str(p('shared_resources_path').value)),
+            milp_time_limit_s=float(p('milp_time_limit_s').value),
         )
 
         scene_graph_path = resolve_scene_graph_path(str(p('scene_graph_path').value))
@@ -118,6 +125,10 @@ class SolverNode(Node):
             "  -> Publishing to:  '/mission/assigned_plan'\n"
             f"  -> Scene graph:   {scene_graph_path or 'NOT FOUND (travel costs disabled)'} "
             f'({len(self.base_world.positions)} entities)\n'
+            f"  -> Shared resources: {len(self.cost_cfg.shared_resources.get('resources', []))} "
+            f"resource(s), {len(self.cost_cfg.shared_resources.get('conflicts', []))} "
+            f"conflict(s), {len(self.cost_cfg.shared_resources.get('interference_zones', []))} "
+            f'interference zone(s)\n'
             f"  -> Routed solvers: {', '.join(sorted(SOLVER_REGISTRY))} "
             f'(others -> {NAIVE_METHOD})'
         )
@@ -215,11 +226,14 @@ class SolverNode(Node):
             output['total_cost'] = outcome.total_cost
         if outcome.cost_matrix:
             output['cost_matrix'] = {
-                'rows': [f'chain_{i}' for i in range(len(outcome.cost_matrix))],
+                'rows': outcome.cost_matrix_rows
+                or [f'chain_{i}' for i in range(len(outcome.cost_matrix))],
                 'cols': outcome.robots,
                 'values': outcome.cost_matrix,
                 'unit': 'estimated_seconds',
             }
+        for key, value in outcome.extras.items():
+            output.setdefault(key, value)
 
         # Format assigned plan envelope for dispatcher_node
         assigned_plan_payload = {
@@ -248,12 +262,20 @@ class SolverNode(Node):
             f"  - Fleet used:  {', '.join(sorted({t['robot'] for t in outcome.subtasks}))}"
         )
         if outcome.assignment:
-            log += f'\n  - Total cost:  {outcome.total_cost:.1f} s (estimated)'
-            log += '\n  - Cost matrix (s):\n' + format_cost_matrix(outcome)
+            if 'makespan_s' in outcome.extras:
+                log += f"\n  - Makespan:    {outcome.extras['makespan_s']:.1f} s (estimated)"
+                log += f"\n  - Cross edges: {outcome.extras.get('cross_edges', [])}"
+            else:
+                log += f'\n  - Total cost:  {outcome.total_cost:.1f} s (estimated)'
+            labels = outcome.cost_matrix_rows or None
+            log += '\n  - Cost matrix (s):\n' + format_cost_matrix(outcome, labels)
             for a in outcome.assignment:
+                label = labels[a['task_index']] if labels else f"chain_{a['task_index']}"
                 log += (
-                    f"\n    chain_{a['task_index']} {a['subtask_ids']} -> {a['robot']} "
-                    f"({a['estimated_cost_s']:.1f} s)"
+                    f"\n    {label} {a['subtask_ids']} -> {a['robot']} "
+                    f"({a['estimated_cost_s']:.1f} s"
+                    + (f", done by {a['estimated_finish_s']:.1f} s)"
+                       if 'estimated_finish_s' in a else ')')
                 )
         self.get_logger().info(log)
 

@@ -123,6 +123,7 @@ class LLMPlannerNode(Node):
             "taxonomy_cot": result.taxonomy_cot,
             "fleet": result.fleet,
             "objects": self._referenced_objects(result),
+            "shared_resources": getattr(result, "shared_resources", None) or {},
             "plan": result.plan,
             "errors": result.errors,
             "attempts": {
@@ -141,6 +142,18 @@ class LLMPlannerNode(Node):
             f'  - Status:        {result.status}\n'
             f'  - iTax Subclass: {result.itax_subclass}\n'
             f"  - Subtasks:      {len(result.plan.get('subtasks', [])) if result.plan else 0}"
+        )
+        # Why this subclass: the plan's dependency edges and the classifier's reasoning.
+        subtasks = result.plan.get('subtasks', []) if result.plan else []
+        deps = ', '.join(
+            f"{t.get('id')}<-{'+'.join(t.get('dependencies') or []) or '-'}" for t in subtasks
+        )
+        cot = '\n'.join(
+            f'  - {step}: {text}' for step, text in (result.taxonomy_cot or {}).items()
+        )
+        self.get_logger().info(
+            f'Classification basis (attempts={result.taxonomy_attempts}):\n'
+            f'  - Dependencies:  {deps}\n{cot}'
         )
 
 

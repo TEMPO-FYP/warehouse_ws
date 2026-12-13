@@ -99,13 +99,31 @@ Rules you must follow:
     Every "object" and "location" value in subtask args MUST strictly match
     an exact ID listed in the ENVIRONMENT section. Never invent, hallucinate,
     or guess entity IDs. If a requested object or location does not exist in
-    the environment, return status "clarification_needed" or "infeasible"."""
+    the environment, return status "clarification_needed" or "infeasible".
+18. "dependencies" only means "starts after". Add the optional
+    "temporal_constraints" list to a subtask ONLY when the instruction
+    explicitly asks for timing between two subtasks:
+    - {"type": "same_time", "with": "<id>"} when two subtasks must start
+      together (e.g. "place both boxes at the same time"). The two subtasks
+      must not depend on each other.
+    - {"type": "within", "after": "<id>", "max_gap_s": <seconds>} when a
+      subtask must start no later than the given seconds after another one
+      finishes (e.g. "deliver B within 30 seconds after A"). The "after" id
+      must also be listed in that subtask's dependencies.
+    Never use temporal_constraints to choose or imply which robot does what.
+19. Always write "reasoning" first, before "status". In 2-6 short sentences
+    state: what the instruction asks; which steps are implied but not
+    written (for example travel, or picking an object up again from where
+    it now lies) and why they are needed; why each dependency exists;
+    whether timing constraints are asked for; and why you chose the status.
+    Follow the reasoning style of the examples."""
 
 
 # Output schema
 
 _SCHEMA = """For status "ok", output this structure:
 {
+  "reasoning": ["<short sentence>", "..."],
   "status": "ok",
   "plan_id": "<plan_id>",
   "original_instruction": "<copy the instruction exactly>",
@@ -115,19 +133,22 @@ _SCHEMA = """For status "ok", output this structure:
       "description": "<what this subtask does in plain English>",
       "required_skills": ["<exactly one skill name from the skill list>"],
       "args": { "<input_name>": "<value>" },
-      "dependencies": ["<ids of subtasks that must complete before this one, or empty list>"]
+      "dependencies": ["<ids of subtasks that must complete before this one, or empty list>"],
+      "temporal_constraints": [ /* OPTIONAL, see rule 18; omit when not needed */ ]
     }
   ]
 }
 
 For status "clarification_needed", output this structure and no plan:
 {
+  "reasoning": ["<short sentence>", "..."],
   "status": "clarification_needed",
   "reason": "<short reason naming what is ambiguous>"
 }
 
 For status "infeasible", output this structure and no plan:
 {
+  "reasoning": ["<short sentence>", "..."],
   "status": "infeasible",
   "reason": "<short reason naming why it cannot be executed>"
 }"""
