@@ -303,6 +303,16 @@ Shared multi-robot controller package executing `/mission/subtask` commands acro
 - **[map_standoff.py](file:///home/taha/Desktop/FYP/warehouse_ws/src/robot_controllers/robot_controllers/map_standoff.py)** (`OccupancyMap`): Loads `warehouse_map.yaml`/`warehouse_map.pgm` and computes collision-free, line-of-sight approach standoff poses around fixtures and objects.
 - **[geometry_utils.py](file:///home/taha/Desktop/FYP/warehouse_ws/src/robot_controllers/robot_controllers/geometry_utils.py)**: Quaternion/yaw/RPY and world $\leftrightarrow$ base-link SE(3) transforms.
 
+- **Alignment and multi-robot safety (`mobile_robot_controller.py`):**
+  - `_ensure_aligned` drives to a standoff via Nav2 with a no-progress check (`_NAV_PROGRESS_WINDOW_S = 20`, `_NAV_PROGRESS_MIN_M = 0.3`). A failed standoff is added to the forbidden zones (`_BLOCKED_GOAL_RADIUS_M = 0.6`) and up to `_ALIGN_GOAL_ATTEMPTS = 3` standoffs are tried; it stops early if the search returns the same spot. Plain `navigate_to` does not retry yet.
+  - Fine-alignment pulses publish straight to `<ns>/cmd_vel`, **after** Nav2 and the collision monitor. `_pulse_hits_robot` skips a pulse that would end closer to another robot than both `robot_clearance_radius` values + 0.10 m.
+  - After the gripper closes, `_release_support_fixture` removes the support fixture from MoveIt's planning scene before the lift (otherwise the attached object overlaps e.g. the conveyor belt collider -> `START_STATE_IN_COLLISION`).
+  - Large fixtures (e.g. the 5 m conveyor belt) are approached at `standoff_distance` **from their centre line**; it must exceed half the fixture depth plus the robot's front overhang. Husky UR5e uses `standoff_distance: 1.20` and `robot_clearance_radius: 0.72` (footprint corner radius of the 1.1 x 0.9 m base; 0.52 let standoffs sit beside another Husky).
+  - **Picking from a large fixture** (`_support_fixture_of`: the object lies inside a large fixture's footprint, just above its top): stand off at `standoff_distance` square to the long side and straight across from the object (`_fixture_side_angles`), not anywhere along the fixture as a place may. `_back_out_after_pulses` reverses by the distance forward align pulses drove after each successful pick/place (pulses can leave the footprint in the fixture's inflation, and Nav2 cannot plan out of that).
+  - **Robots out of the way:** after a robot's last subtask (`last_for_robot`), `_clear_fixture_area` moves it to `standoff_distance + both clearance radii + _ROBOT_SEPARATION_MARGIN_M` (2.89 m for two Huskies) from the centre line of a `_CLEAR_AFTER_LAST_TASK` fixture (`conveyor_belt`) if it stands closer, own side first, start pose as fallback. The goal keeps the robot's heading, so it backs straight out (a 180° turn between the belt and the orange arm mount was stopped by the collision monitor in Gazebo). `_clear_idle_robots_near` (before a pick, or a place on a small fixture) sends an idle robot to its start pose only when no collision-free standoff is left with it in place, and waits for robots still moving clear instead of parking them. The orange `robot_base` (arm mount) blocks the belt's north side for x in [-5.4, -3.6]; both sides are open at the ends.
+  - **Grasp accuracy in Gazebo:** MoveIt reports success when the trajectory time ends but the simulated arm lags 4-10 cm and needs 1.5-3 s (sim) to settle; `_settle_tcp` waits (tol 8 mm, max 3 s) after every arm move and logs `TCP reach error`. `_move_to_approach_pose` picks the pre-grasp / pre-place IK solution (seeds `pre_fold`, `home`, `carry`, current) whose straight Cartesian approach plans to >= 0.90 (a `pre_fold` seed gives a wrist-below branch whose wrist_1 hits the belt). An incomplete Cartesian path logs `cause=collision contacts=[...]` or `cause=kinematic`. Husky `attach_max_distance_m` is 0.07 (0.22 hid missed grasps).
+  - **Gripper:** `GripperCommand` goals are bounded (`_GRIPPER_RESULT_TIMEOUT_S = 4`); fingers that stop on the object (goal never finishes) count as a grasp when the outer knuckle is >= `_GRIPPER_MIN_CLOSURE` (0.15). If the release does not open while kinematically attached, the weld is dropped and the open retried.
+
 ---
 
 ### 4.7 `warehouse_sim` (`src/warehouse_sim/`)
@@ -551,6 +561,21 @@ ros2 run dispatcher_node dispatcher_node
 ros2 run robot_controllers mobile_robot_controller
 ros2 run instruction_module instruction_node
 ```
+
+#### Two-Robot Handoff Test (Gazebo)
+Branch `test/gazebo-xd` merges `feature/xd-st-sr-ia-solver`, `feature/event-driven-dispatcher` and `fix/nav-standoff-retry`, and sets `robot_fleet.json` to `husky_ur5e: 2` (test only; not for a PR).
+```bash
+ros2 launch tempo_bringup warehouse_multi_robot_bringup.launch.py use_tempo:=true \
+    spawn_b1z1:=false spawn_b2_cargo:=false spawn_bcr_arm:=false spawn_husky:=false \
+    spawn_husky_ur5e_2:=true          # second Husky UR5e: namespace a200_0002, spawns at (0, 16)
+ros2 run instruction_module instruction_node
+# "Get the block on pedestal 6 onto the conveyor belt, and after that move it on to pedestal 3."
+```
+- `use_tempo:=true` starts the pipeline on a timer (spawn delay + 12 s); wait for both robots' Nav2/MoveIt before sending. Run `tempo_warehouse_pipeline.launch.py use_sim_time:=true` separately to restart the pipeline without Gazebo (needed after `.env` changes).
+- **RViz:** each Husky publishes TF on `/<ns>/tf`, so use one window per robot: `rviz2 --ros-args -p use_sim_time:=true -r /tf:=/<ns>/tf -r /tf_static:=/<ns>/tf_static` (Fixed Frame `map`; `/<ns>/plan`, `/<ns>/local_plan`, `/<ns>/global_costmap/costmap`, `/<ns>/local_costmap/costmap`). Remaps are not saved in `.rviz` files.
+- **Velocity chain:** `cmd_vel_nav -> cmd_vel_smoothed -> (collision_monitor) -> cmd_vel -> platform/cmd_vel` (all `TwistStamped`; use `--field twist.linear.x`).
+- **Status (2026-12-13):** the full mission passes headless with accurate grasps (pre-grasp/grasp TCP error under 1 cm, attach distance about 0.04 m). The earlier T6 failure (second Husky boxed in at the belt) is fixed by the object-anchored belt pick, back-out after align pulses and moving robots clear after their last subtask. Every pedestal holds a block, so a place on a pedestal stacks. Not yet run in Gazebo: the timing (`within`, order), same-time and long-distance handoff missions; the ramp mission (pedestals 9 and 10) classifies as XD[ST-SR-TA], which has no solver yet and no runtime ramp lock.
+- With two Huskies (Nav2 + MoveIt each) Gazebo runs slowly: expect `Control loop missed its desired rate` and stale `cmd_vel` warnings; `headless:=true` helps.
 
 ### 6.4 Regenerating the 3D Scene Graph & 2D Occupancy Map
 Whenever `src/warehouse_sim/worlds/warehouse.sdf`, `tools/zone_config.json`, or `tools/model_weights.json` is modified:

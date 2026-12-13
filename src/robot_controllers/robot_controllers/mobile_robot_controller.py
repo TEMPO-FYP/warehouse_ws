@@ -21,7 +21,7 @@ import os
 import queue
 import threading
 import time
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from action_msgs.msg import GoalStatus
 from ament_index_python.packages import get_package_share_directory
@@ -271,7 +271,15 @@ class MobileRobotController(Node):
             inst: None for inst in self._profiles
         }
         self._nav_goal_lock = threading.Lock()
+        self._blocked_goals: Dict[str, List[Tuple[float, float, float]]] = {}
         self._active_nav_goals: Dict[str, Tuple[float, float]] = {}
+        # Where forward fine-align pulses started (pulses bypass Nav2's costmap).
+        self._pulse_origin: Dict[str, Tuple[float, float]] = {}
+        # Robots running (or about to run) a subtask; others are idle and may be
+        # asked to park at their start pose when they block a pick/place spot.
+        self._busy_robots: Set[str] = set()
+        self._home_poses: Dict[str, Tuple[float, float, float]] = {}
+        self._clearing_robots: Set[str] = set()
         self._stop_event = threading.Event()
         self._robot_queues: Dict[str, queue.Queue] = {
             inst: queue.Queue() for inst in self._profiles
@@ -433,6 +441,12 @@ class MobileRobotController(Node):
     _WIDE_ANCHOR_TIP_MARGIN_M = 0.30
     _WIDE_ANCHOR_OFFSETS_M = (0.0, 0.9, -0.9, 1.5, -1.5, 2.0, -2.0)
     _ROBOT_SEPARATION_MARGIN_M = 0.25
+    # Alignment goals: give up on a goal when the robot stops getting closer,
+    # mark it blocked and try the next best standoff (e.g. the other side of a fixture).
+    _NAV_PROGRESS_WINDOW_S = 20.0
+    _NAV_PROGRESS_MIN_M = 0.3
+    _ALIGN_GOAL_ATTEMPTS = 3
+    _BLOCKED_GOAL_RADIUS_M = 0.6
 
     def _is_large_fixture(self, entity_name: str) -> bool:
         if any(
@@ -487,6 +501,32 @@ class MobileRobotController(Node):
         wx, wy, _ = transform_base_to_world(clamped_x, clamped_y, 0.0, fpos, fquat)
         return wx, wy
 
+    _PULSE_ROBOT_MARGIN_M = 0.10
+
+    def _pulse_hits_robot(self, robot: str, vx: float, vy: float, dur: float) -> bool:
+        """Return True if a fine-align pulse would end too close to another robot."""
+        pose = self._get_robot_pose(robot)
+        if pose is None or (vx == 0.0 and vy == 0.0):
+            return False
+        x, y, _, q = pose
+        yaw = math.atan2(2.0 * (q[3] * q[2] + q[0] * q[1]), 1.0 - 2.0 * (q[1] ** 2 + q[2] ** 2))
+        nx = x + (vx * math.cos(yaw) - vy * math.sin(yaw)) * dur
+        ny = y + (vx * math.sin(yaw) + vy * math.cos(yaw)) * dur
+        prof = self._profiles[robot]
+        for other_id, other_prof in self._profiles.items():
+            if other_id == robot:
+                continue
+            other = self._get_robot_pose(other_id)
+            if other is None:
+                continue
+            limit = (prof.robot_clearance_radius + other_prof.robot_clearance_radius
+                     + self._PULSE_ROBOT_MARGIN_M)
+            before = math.hypot(x - other[0], y - other[1])
+            after = math.hypot(nx - other[0], ny - other[1])
+            if after < limit and after < before:
+                return True
+        return False
+
     def _build_forbidden_zones(self, robot: str) -> List[Tuple[float, float, float]]:
         """Return `(x, y, min_sep)` exclusion zones for other robots and active goals."""
         prof = self._profiles[robot]
@@ -505,6 +545,7 @@ class MobileRobotController(Node):
             other_pose = self._get_robot_pose(other_id)
             if other_pose is not None:
                 zones.append((other_pose[0], other_pose[1], min_sep))
+        zones.extend(self._blocked_goals.get(robot, []))
         return zones
 
     def _fixture_nav_anchors(
@@ -560,6 +601,69 @@ class MobileRobotController(Node):
             ax, ay = 0.0, max(-half_long, min(half_long, loc_y))
         wx, wy, _ = transform_base_to_world(ax, ay, 0.0, fixture_pose[:3], fixture_pose[3])
         return wx, wy
+
+    _SUPPORT_XY_MARGIN_M = 0.05
+    _SUPPORT_Z_BELOW_M = 0.10
+    _SUPPORT_Z_ABOVE_M = 0.35
+
+    def _support_fixture_of(
+        self, wx: float, wy: float, wz: float
+    ) -> Optional[Tuple[str, PoseEntry]]:
+        """
+        Return the large fixture an object at (wx, wy, wz) rests on, if any.
+
+        The object must lie inside the fixture's footprint and just above its
+        top surface (e.g. a block on the conveyor belt).
+        """
+        with self._pose_lock:
+            snapshot = dict(self._pose_registry)
+        best: Optional[Tuple[float, str, PoseEntry]] = None
+        for name, pose in snapshot.items():
+            if not self._is_large_fixture(name):
+                continue
+            dims = next(
+                (d for prefix, d in self._fixture_dims.items() if name.startswith(prefix)),
+                None,
+            )
+            if dims is None:
+                continue
+            lx, ly, _ = transform_world_to_base(wx, wy, pose[2], pose[:3], pose[3])
+            if (abs(lx) > 0.5 * dims[0] + self._SUPPORT_XY_MARGIN_M
+                    or abs(ly) > 0.5 * dims[1] + self._SUPPORT_XY_MARGIN_M):
+                continue
+            surface_z = self._infer_surface_z(name, pose)
+            if not (surface_z - self._SUPPORT_Z_BELOW_M <= wz
+                    <= surface_z + self._SUPPORT_Z_ABOVE_M):
+                continue
+            score = abs(wz - surface_z)
+            if best is None or score < best[0]:
+                best = (score, name, pose)
+        return (best[1], best[2]) if best is not None else None
+
+    def _fixture_side_angles(
+        self,
+        name: str,
+        fixture_pose: PoseEntry,
+        robot_pose: Optional[PoseEntry],
+    ) -> List[float]:
+        """
+        Approach directions square to a fixture's long side, robot's side first.
+
+        Each angle points from the fixture toward a standoff (the convention of
+        ``preferred_approach_angles``).
+        """
+        dims = next(
+            (d for prefix, d in self._fixture_dims.items() if name.startswith(prefix)),
+            None,
+        )
+        fyaw = quaternion_to_yaw(*fixture_pose[3])
+        long_is_x = dims is None or dims[0] >= dims[1]
+        normal = fyaw + math.pi / 2.0 if long_is_x else fyaw
+        sides = [normal, normal + math.pi]
+        if robot_pose is not None:
+            dx, dy = robot_pose[0] - fixture_pose[0], robot_pose[1] - fixture_pose[1]
+            sides.sort(key=lambda a: -(dx * math.cos(a) + dy * math.sin(a)))
+        return [math.atan2(math.sin(a), math.cos(a)) for a in sides]
 
     @staticmethod
     def _ingest_tf(buf: tf2_ros.Buffer, msg: TFMessage, static: bool) -> None:
@@ -759,11 +863,19 @@ class MobileRobotController(Node):
             if subtask is None:
                 q.task_done()
                 break
+            self._busy_robots.add(robot)
             try:
-                self._handle_subtask(subtask)
+                self._remember_home_pose(robot)
+                if subtask.get('internal') == 'park':
+                    self._park_robot(robot)
+                else:
+                    self._handle_subtask(subtask)
+                    if subtask.get('last_for_robot'):
+                        self._clear_fixture_area(robot, subtask.get('task_id', ''))
             except Exception as exc:
                 self.get_logger().error(f'[{robot}] Worker unhandled exception: {exc}')
             finally:
+                self._busy_robots.discard(robot)
                 q.task_done()
 
     def _handle_subtask(self, subtask: Dict[str, Any]) -> None:
@@ -877,6 +989,11 @@ class MobileRobotController(Node):
                         best = min(valid, key=lambda item: item[0])[1]
 
                 if best is None:
+                    self.get_logger().warn(
+                        f'[{robot}] No collision-free standoff near ({tx:.2f}, {ty:.2f}) '
+                        f'at {preferred_dist:.2f} m (max {max_standoff_dist}); using an '
+                        'unchecked fallback goal that Nav2 may not reach.'
+                    )
                     best = self._occ_map.find_standoff_pose(
                         anchors[0][0], anchors[0][1], target_yaw, rx, ry, preferred_dist,
                         prof.robot_clearance_radius, max_standoff_dist=max_standoff_dist,
@@ -932,6 +1049,7 @@ class MobileRobotController(Node):
         gy: float,
         gyaw: float,
         task_id: str,
+        progress_timeout_sec: Optional[float] = None,
     ) -> Tuple[bool, str]:
         prof = self._profiles[robot]
         nav_client = self._nav_clients[robot]
@@ -956,9 +1074,33 @@ class MobileRobotController(Node):
             return False, f'Nav2 rejected goal ({gx:.2f}, {gy:.2f}) for {task_id}.'
 
         result_future = goal_handle.get_result_async()
-        if not self._wait_future(result_future, timeout_sec=prof.nav_timeout_sec):
-            goal_handle.cancel_goal_async()
-            return False, f'Nav2 timed out after {prof.nav_timeout_sec}s for {task_id}.'
+        if progress_timeout_sec is None:
+            if not self._wait_future(result_future, timeout_sec=prof.nav_timeout_sec):
+                goal_handle.cancel_goal_async()
+                return False, f'Nav2 timed out after {prof.nav_timeout_sec}s for {task_id}.'
+        else:
+            # Poll in short slices; cancel when the robot stops getting closer.
+            elapsed = 0.0
+            since_progress = 0.0
+            best = None
+            while not self._wait_future(result_future, timeout_sec=1.0):
+                elapsed += 1.0
+                since_progress += 1.0
+                pose = self._get_robot_pose(robot)
+                if pose is not None:
+                    dist = math.hypot(gx - pose[0], gy - pose[1])
+                    if best is None or dist < best - self._NAV_PROGRESS_MIN_M:
+                        best = dist
+                        since_progress = 0.0
+                if since_progress >= progress_timeout_sec:
+                    goal_handle.cancel_goal_async()
+                    return False, (
+                        f'No progress toward ({gx:.2f}, {gy:.2f}) for '
+                        f'{progress_timeout_sec:.0f}s ({task_id}); goal looks blocked.'
+                    )
+                if elapsed >= prof.nav_timeout_sec:
+                    goal_handle.cancel_goal_async()
+                    return False, f'Nav2 timed out after {prof.nav_timeout_sec}s for {task_id}.'
 
         wrapped = result_future.result()
         if wrapped is None or wrapped.status != GoalStatus.STATUS_SUCCEEDED:
@@ -1043,6 +1185,275 @@ class MobileRobotController(Node):
             with self._nav_goal_lock:
                 self._active_nav_goals.pop(robot, None)
 
+    _YIELD_WAIT_S = 90.0
+
+    def _remember_home_pose(self, robot: str) -> None:
+        """Record where a robot was before its first subtask (its parking spot)."""
+        if robot in self._home_poses:
+            return
+        pose = self._get_robot_pose(robot)
+        if pose is not None:
+            self._home_poses[robot] = (pose[0], pose[1], quaternion_to_yaw(*pose[3]))
+
+    def _internal_nav(
+        self, robot: str, x: float, y: float, yaw: float, label: str
+    ) -> Tuple[bool, str]:
+        """Nav2 move outside any mission subtask (no feedback), goal reserved meanwhile."""
+        with self._nav_goal_lock:
+            self._active_nav_goals[robot] = (x, y)
+        try:
+            return self._send_nav_goal(
+                robot, x, y, yaw, f'{robot}_{label}',
+                progress_timeout_sec=self._NAV_PROGRESS_WINDOW_S,
+            )
+        finally:
+            with self._nav_goal_lock:
+                self._active_nav_goals.pop(robot, None)
+
+    def _park_robot(self, robot: str) -> None:
+        """Drive an idle robot back to its start pose (internal, no mission feedback)."""
+        home = self._home_poses.get(robot)
+        if home is None or not self._profiles[robot].supports_navigation:
+            return
+        ok, err = self._internal_nav(robot, home[0], home[1], home[2], 'park')
+        if ok:
+            self.get_logger().info(
+                f'[{robot}] Parked at its start pose ({home[0]:.2f}, {home[1]:.2f}).'
+            )
+        else:
+            self.get_logger().warn(f'[{robot}] Parking failed: {err}')
+
+    # Fixtures that robots work at from either long side. After its last subtask a
+    # robot standing at one moves far enough away to block no standoff there, so
+    # the other side stays free for the next robot.
+    _CLEAR_AFTER_LAST_TASK = ('conveyor_belt',)
+    _CLEAR_SEARCH_STEP_M = 0.25
+    _CLEAR_SEARCH_SPAN_M = 2.0
+    _CLEAR_ALONG_OFFSETS_M = (0.0, 0.5, -0.5, 1.0, -1.0, 1.5, -1.5)
+
+    def _fixture_axis(
+        self, name: str, pose: PoseEntry
+    ) -> Optional[Tuple[float, float, float, float, float]]:
+        """Return (cx, cy, ux, uy, half_length) of a fixture's long centre line."""
+        dims = next(
+            (d for prefix, d in self._fixture_dims.items() if name.startswith(prefix)),
+            None,
+        )
+        if dims is None:
+            return None
+        yaw = quaternion_to_yaw(*pose[3])
+        if dims[0] < dims[1]:
+            yaw += math.pi / 2.0
+        return (float(pose[0]), float(pose[1]), math.cos(yaw), math.sin(yaw),
+                0.5 * max(dims[0], dims[1]))
+
+    def _clear_distance(self, robot: str) -> Optional[float]:
+        """
+        Distance from a fixture's centre line at which `robot` blocks no standoff.
+
+        Another robot working the fixture stands up to its standoff distance from
+        the centre line and needs its clearance radius plus ours plus the
+        separation margin. None when no other robot could come.
+        """
+        others = [
+            o for name, o in self._profiles.items()
+            if name != robot and o.supports_navigation
+        ]
+        if not others:
+            return None
+        return (
+            max(o.standoff_distance + o.robot_clearance_radius for o in others)
+            + self._profiles[robot].robot_clearance_radius
+            + self._ROBOT_SEPARATION_MARGIN_M
+        )
+
+    def _clear_fixture_area(self, robot: str, task_id: str) -> None:
+        """
+        After a robot's last subtask, move it away from a two-sided fixture.
+
+        Applies when the robot stands within `_clear_distance` of the centre line
+        of a `_CLEAR_AFTER_LAST_TASK` fixture (e.g. after placing on, picking from
+        or navigating to the conveyor belt). Searches outward on the robot's own
+        side first, then the other side, for a collision-free pose clear of other
+        robots and their goals; falls back to the start pose. The goal keeps the
+        robot's current heading, so it backs straight out instead of turning
+        round next to the fixture (Gazebo run: a 180 degree turn between the belt
+        and the arm mount was stopped by the collision monitor).
+        """
+        prof = self._profiles[robot]
+        clear = self._clear_distance(robot)
+        pose = self._get_robot_pose(robot)
+        if not prof.supports_navigation or clear is None or pose is None:
+            return
+        with self._pose_lock:
+            snapshot = dict(self._pose_registry)
+        px, py = pose[0], pose[1]
+        for name, fpose in snapshot.items():
+            if '::' in name or not name.startswith(self._CLEAR_AFTER_LAST_TASK):
+                continue
+            axis = self._fixture_axis(name, fpose)
+            if axis is None:
+                continue
+            cx, cy, ux, uy, half = axis
+            along = (px - cx) * ux + (py - cy) * uy
+            t0 = max(-half, min(half, along))
+            nx, ny = -uy, ux
+            across = (px - cx) * nx + (py - cy) * ny
+            if math.hypot(px - (cx + t0 * ux), py - (cy + t0 * uy)) >= clear:
+                continue
+            side = 1.0 if across >= 0.0 else -1.0
+            target = self._find_clear_pose(robot, axis, t0, side, clear,
+                                           yaw=quaternion_to_yaw(*pose[3]))
+            self._clearing_robots.add(robot)
+            try:
+                if target is not None:
+                    ok, err = self._internal_nav(robot, *target, 'clear')
+                    if ok:
+                        self.get_logger().info(
+                            f'[{task_id}] {robot} finished its last subtask at {name}; moved '
+                            f'clear to ({target[0]:.2f}, {target[1]:.2f}) so both sides stay free.'
+                        )
+                        return
+                    self.get_logger().warn(
+                        f'[{task_id}] {robot} could not move clear of {name}: {err}; '
+                        'returning to its start pose.'
+                    )
+                else:
+                    self.get_logger().warn(
+                        f'[{task_id}] No free spot {clear:.2f} m from {name} for {robot}; '
+                        'returning to its start pose.'
+                    )
+                self._park_robot(robot)
+            finally:
+                self._clearing_robots.discard(robot)
+            return
+
+    def _find_clear_pose(
+        self,
+        robot: str,
+        axis: Tuple[float, float, float, float, float],
+        t0: float,
+        side: float,
+        clear: float,
+        yaw: Optional[float] = None,
+    ) -> Optional[Tuple[float, float, float]]:
+        """
+        Return a free (x, y, yaw) at least `clear` from the axis; `side` first.
+
+        The goal yaw is `yaw` (the robot's heading) when given, else facing away
+        from the fixture.
+        """
+        cx, cy, ux, uy, _ = axis
+        nx, ny = -uy, ux
+        prof = self._profiles[robot]
+        with self._nav_goal_lock:
+            zones = self._build_forbidden_zones(robot)
+        steps = int(round(self._CLEAR_SEARCH_SPAN_M / self._CLEAR_SEARCH_STEP_M))
+        for s in (side, -side):
+            for k in range(steps + 1):
+                dist = clear + k * self._CLEAR_SEARCH_STEP_M
+                for off in self._CLEAR_ALONG_OFFSETS_M:
+                    t = t0 + off
+                    x = cx + t * ux + s * dist * nx
+                    y = cy + t * uy + s * dist * ny
+                    if self._occ_map is not None and not self._occ_map.is_world_free(
+                        x, y, clearance_radius=prof.robot_clearance_radius
+                    ):
+                        continue
+                    if any(math.hypot(x - zx, y - zy) < sep for zx, zy, sep in zones):
+                        continue
+                    return x, y, yaw if yaw is not None else math.atan2(s * ny, s * nx)
+        return None
+
+    def _clear_idle_robots_near(
+        self,
+        robot: str,
+        tx: float,
+        ty: float,
+        task_id: str,
+        standoff: Optional[float] = None,
+        max_standoff: Optional[float] = None,
+        approach_angles: Optional[Sequence[float]] = None,
+    ) -> None:
+        """
+        Send idle robots that block `robot`'s working spot back to their start pose.
+
+        A robot that has finished its part of a hand-off stays where it placed the
+        object, which can be the only free spot to pick it up from again. Idle
+        means no subtask running or queued. Such a robot is parked only when no
+        collision-free standoff (same search as the approach: `standoff`,
+        `max_standoff`, `approach_angles`) is left with it standing where it is;
+        this call then waits (bounded) until it has moved clear.
+        """
+        prof = self._profiles[robot]
+        if not prof.supports_navigation:
+            return
+        movers: Dict[str, float] = {}
+        for other, oprof in self._profiles.items():
+            if other == robot or not oprof.supports_navigation:
+                continue
+            clearing = other in self._clearing_robots
+            if not clearing and (
+                other in self._busy_robots or not self._robot_queues[other].empty()
+            ):
+                continue
+            radius = (
+                prof.standoff_distance + prof.robot_clearance_radius
+                + oprof.robot_clearance_radius + self._ROBOT_SEPARATION_MARGIN_M
+            )
+            pose = self._get_robot_pose(other)
+            home = self._home_poses.get(other)
+            if pose is None or math.hypot(pose[0] - tx, pose[1] - ty) > radius:
+                continue
+            if not clearing and (
+                home is None or math.hypot(home[0] - tx, home[1] - ty) <= radius
+            ):
+                continue
+            movers[other] = radius
+        if not movers:
+            return
+        if self._occ_map is not None and standoff is not None:
+            rpose = self._get_robot_pose(robot)
+            with self._nav_goal_lock:
+                free = self._occ_map.find_standoff_pose_checked(
+                    tx, ty,
+                    math.atan2(ty - rpose[1], tx - rpose[0]) if rpose is not None else 0.0,
+                    rpose[0] if rpose is not None else None,
+                    rpose[1] if rpose is not None else None,
+                    standoff, prof.robot_clearance_radius,
+                    max_standoff_dist=max_standoff,
+                    preferred_approach_angles=approach_angles,
+                    forbidden_zones=self._build_forbidden_zones(robot),
+                )
+            if free is not None:
+                self.get_logger().info(
+                    f'[{task_id}] Idle robot(s) {sorted(movers)} nearby but not blocking: '
+                    f'a free standoff exists at ({free[0]:.2f}, {free[1]:.2f}).'
+                )
+                return
+        to_park = [o for o in movers if o not in self._clearing_robots]
+        self.get_logger().info(
+            f'[{task_id}] Robot(s) {sorted(movers)} block every standoff near '
+            f'({tx:.2f}, {ty:.2f}); waiting for them to move away '
+            f'(sending {sorted(to_park)} to their start poses) before approaching.'
+        )
+        for other in to_park:
+            self._robot_queues[other].put({'internal': 'park', 'robot': other})
+        waited = 0.0
+        while waited < self._YIELD_WAIT_S:
+            pending = []
+            for other, radius in movers.items():
+                pose = self._get_robot_pose(other)
+                parking = other in self._busy_robots or not self._robot_queues[other].empty()
+                near = pose is not None and math.hypot(pose[0] - tx, pose[1] - ty) <= radius
+                if parking and near:
+                    pending.append(other)
+            if not pending:
+                return
+            self._sim_sleep(1.0)
+            waited += 1.0
+        self.get_logger().warn(f'[{task_id}] Idle robot(s) still nearby after {waited:.0f}s.')
+
     def _publish_cmd_vel(
         self, robot: str, vx: float = 0.0, vy: float = 0.0, wz: float = 0.0
     ) -> None:
@@ -1103,6 +1514,7 @@ class MobileRobotController(Node):
         rx, ry, rz, rquat = robot_pose
         bx, by, _ = transform_world_to_base(tx, ty, rz, (rx, ry, rz), rquat)
         horiz = math.hypot(bx, by)
+        self._pulse_origin.pop(robot, None)
 
         if not prof.supports_navigation:
             ik_ok = reachability_fn() if reachability_fn is not None else None
@@ -1149,23 +1561,46 @@ class MobileRobotController(Node):
         nav_max_dist = max(max_dist, nav_dist)
         if needs_nav:
             target_yaw = math.atan2(ty - ry, tx - rx)
-            gx, gy, gyaw = self._compute_nav_goal(
-                robot, tx, ty, target_yaw, nav_dist,
-                max_standoff_dist=nav_max_dist,
-                preferred_approach_angles=preferred_approach_angles,
-                location_name=location_name,
-                fixture_pose=fixture_pose,
-                reserve=True,
-            )
+            ok, err = False, ''
+            tried: List[Tuple[float, float]] = []
             try:
-                self.get_logger().info(
-                    f'[{task_id}] Repositioning from base=({bx:.2f}, {by:.2f}) '
-                    f'via Nav2 to ({gx:.2f}, {gy:.2f}, yaw={gyaw:.2f})'
-                )
-                ok, err = self._send_nav_goal(robot, gx, gy, gyaw, f'{task_id}_align')
+                for attempt in range(1, self._ALIGN_GOAL_ATTEMPTS + 1):
+                    gx, gy, gyaw = self._compute_nav_goal(
+                        robot, tx, ty, target_yaw, nav_dist,
+                        max_standoff_dist=nav_max_dist,
+                        preferred_approach_angles=preferred_approach_angles,
+                        location_name=location_name,
+                        fixture_pose=fixture_pose,
+                        reserve=True,
+                    )
+                    if any(math.hypot(gx - px, gy - py) < self._BLOCKED_GOAL_RADIUS_M
+                           for px, py in tried):
+                        break  # the search has no other standoff to offer
+                    tried.append((gx, gy))
+                    try:
+                        self.get_logger().info(
+                            f'[{task_id}] Repositioning (attempt {attempt}) from '
+                            f'base=({bx:.2f}, {by:.2f}) via Nav2 to '
+                            f'({gx:.2f}, {gy:.2f}, yaw={gyaw:.2f})'
+                        )
+                        ok, err = self._send_nav_goal(
+                            robot, gx, gy, gyaw, f'{task_id}_align',
+                            progress_timeout_sec=self._NAV_PROGRESS_WINDOW_S,
+                        )
+                    finally:
+                        with self._nav_goal_lock:
+                            self._active_nav_goals.pop(robot, None)
+                    if ok:
+                        break
+                    self.get_logger().warn(
+                        f'[{task_id}] Standoff ({gx:.2f}, {gy:.2f}) failed: {err} '
+                        'Trying another standoff.'
+                    )
+                    self._blocked_goals.setdefault(robot, []).append(
+                        (gx, gy, self._BLOCKED_GOAL_RADIUS_M)
+                    )
             finally:
-                with self._nav_goal_lock:
-                    self._active_nav_goals.pop(robot, None)
+                self._blocked_goals.pop(robot, None)
             if not ok:
                 return False, f'Pre-manipulation alignment failed: {err}'
             self._sim_sleep(0.5)
@@ -1245,6 +1680,14 @@ class MobileRobotController(Node):
                     vx = -min(0.12, max(0.08, -ex / dur))
                 vy = max(-0.08, min(0.08, by / dur)) if abs(by) > lat_tol else 0.0
                 wz = max(-0.28, min(0.28, yaw_err / dur)) if abs(yaw_err) > yaw_tol else 0.0
+                if self._pulse_hits_robot(robot, vx, vy, dur):
+                    self.get_logger().warn(
+                        f'[{task_id}] align pulse {step} skipped: it would drive into '
+                        'another robot (pulses bypass Nav2 and the collision monitor).'
+                    )
+                    break
+                if vx > 0.0:
+                    self._pulse_origin.setdefault(robot, (rx, ry))
                 self._drive_pulse(robot, vx, wz, dur, vy=vy)
                 self.get_logger().info(
                     f'[{task_id}] align pulse {step}: '
@@ -1302,6 +1745,41 @@ class MobileRobotController(Node):
                 f'base=({bx:.3f}, {by:.3f}), horiz={horiz:.3f}'
             )
         return True, ''
+
+    _BACK_OUT_SPEED_M_S = 0.12
+    _BACK_OUT_MAX_M = 0.80
+    _BACK_OUT_MIN_M = 0.03
+
+    def _back_out_after_pulses(self, robot: str, task_id: str) -> None:
+        """
+        Reverse straight back by the distance forward fine-align pulses drove.
+
+        Pulses bypass Nav2 and can leave the footprint touching the fixture (e.g.
+        the conveyor belt). Nav2 cannot plan out of a start pose in collision
+        (MPPI finds no path, spin/backup report a collision), so the next
+        navigate_to would fail. Backing out returns the robot to about the pose
+        Nav2 brought it to. Skipped if it would drive into another robot.
+        """
+        origin = self._pulse_origin.pop(robot, None)
+        pose = self._get_robot_pose(robot)
+        if origin is None or pose is None:
+            return
+        yaw = quaternion_to_yaw(*pose[3])
+        forward = (pose[0] - origin[0]) * math.cos(yaw) + (pose[1] - origin[1]) * math.sin(yaw)
+        if forward < self._BACK_OUT_MIN_M:
+            return
+        dist = min(forward, self._BACK_OUT_MAX_M)
+        v = self._BACK_OUT_SPEED_M_S
+        dur = dist / v
+        if self._pulse_hits_robot(robot, -v, 0.0, dur):
+            self.get_logger().warn(
+                f'[{task_id}] Not backing out {dist:.2f} m: it would drive into another robot.'
+            )
+            return
+        self._drive_pulse(robot, -v, 0.0, dur)
+        self.get_logger().info(
+            f'[{task_id}] Backed out {dist:.2f} m from the fixture (undoing align pulses).'
+        )
 
     def _to_robot_base(
         self, robot: str, wx: float, wy: float, wz: float
@@ -1562,6 +2040,19 @@ class MobileRobotController(Node):
         )
         return pre_place_pose, place_pose, retreat_pose, (bx, by, bz), clear_z
 
+    def _release_support_fixture(self, robot: str, fixture_scene_ids: List[str]) -> bool:
+        """
+        Drop the support fixture from MoveIt's scene once the object is held.
+
+        The attached object rests on (and may overlap) the fixture collider, e.g.
+        the conveyor belt frame, so the lift's start state would be in collision.
+        The lift moves straight up, away from it. Always returns True.
+        """
+        if fixture_scene_ids:
+            self._scene_managers[robot].remove_objects(list(fixture_scene_ids))
+            fixture_scene_ids.clear()
+        return True
+
     def _add_nearby_fixture_obstacle(
         self,
         robot: str,
@@ -1628,9 +2119,10 @@ class MobileRobotController(Node):
         prof = self._profiles[robot]
         moveit = self._moveit_clients[robot]
         if prof.gripper_mode == 'gripper_command':
-            ok = moveit.move_gripper_command(
-                prof.gripper_open_position, prof.gripper_max_effort, label
-            )
+            ok = bool(moveit.move_gripper_command(
+                prof.gripper_open_position, prof.gripper_max_effort, label,
+                result_timeout=self._GRIPPER_RESULT_TIMEOUT_S,
+            ))
         else:
             state_name = prof.srdf_states.get('gripper_open', 'open')
             ok = moveit.move_to_named_state(
@@ -1639,7 +2131,27 @@ class MobileRobotController(Node):
             )
         if ok:
             self._sim_sleep(pause_sim)
+        else:
+            knuckles = {
+                k: round(v, 3) for k, v in self._get_joint_positions(robot).items()
+                if 'knuckle' in k or 'finger' in k
+            }
+            self.get_logger().warn(
+                f'[{label}] Gripper did not open (target {prof.gripper_open_position}); '
+                f'finger joints now {knuckles}; attached={self._attached_objects.get(robot)}'
+            )
         return ok
+
+    _GRIPPER_RESULT_TIMEOUT_S = 4.0
+    _GRIPPER_MIN_CLOSURE = 0.15
+
+    def _gripper_closure(self, robot: str) -> Optional[float]:
+        """Return the main finger (outer knuckle) joint position, 0 = fully open."""
+        joints = self._get_joint_positions(robot)
+        for name, value in joints.items():
+            if name.endswith('left_knuckle_joint') and 'inner' not in name:
+                return round(float(value), 3)
+        return None
 
     def _close_gripper(self, robot: str, label: str, for_attach: bool = False) -> bool:
         prof = self._profiles[robot]
@@ -1650,9 +2162,19 @@ class MobileRobotController(Node):
                 if for_attach and prof.gripper_attach_position is not None
                 else prof.gripper_closed_position
             )
-            ok = moveit.move_gripper_command(
-                target_pos, prof.gripper_max_effort, label
+            res = moveit.move_gripper_command(
+                target_pos, prof.gripper_max_effort, label,
+                result_timeout=self._GRIPPER_RESULT_TIMEOUT_S,
             )
+            ok = bool(res)
+            if res is None:
+                # Fingers stopped on the object short of the target: that is a grasp.
+                closed = self._gripper_closure(robot)
+                ok = closed is not None and closed >= self._GRIPPER_MIN_CLOSURE
+                self.get_logger().info(
+                    f'[{label}] Fingers stopped at {closed} (target {target_pos}); '
+                    + ('closed on the object.' if ok else 'not closed: treating as failed.')
+                )
         else:
             key = 'gripper_attach' if for_attach else 'gripper_close'
             default_state = 'attach' if for_attach else 'close'
@@ -1737,6 +2259,7 @@ class MobileRobotController(Node):
                 prof.base_frame, label, cur_joints, vel_scale=vel_scale,
             ):
                 self._sim_sleep(pause_sim)
+                self._settle_tcp(robot, pose_stamped, label)
                 return True
 
         pre_fold_name = prof.srdf_states.get('pre_fold')
@@ -1751,8 +2274,124 @@ class MobileRobotController(Node):
             arm_tol=prof.arm_joint_tolerance,
         ):
             self._sim_sleep(pause_sim)
+            self._settle_tcp(robot, pose_stamped, label)
             return True
         return False
+
+    _APPROACH_MIN_FRACTION = 0.90
+
+    def _move_to_approach_pose(
+        self,
+        robot: str,
+        approach_pose: PoseStamped,
+        final_pose: PoseStamped,
+        label: str,
+        vel_scale: float = 0.4,
+    ) -> bool:
+        """
+        Move to `approach_pose` in a configuration with a collision-free straight approach.
+
+        The straight Cartesian move from `approach_pose` to `final_pose` must plan
+        fully. IK seeded from a single posture can land in a "wrist below" branch: for
+        low targets (the conveyor belt) wrist_1 then hits the fixture half way
+        down, the Cartesian descent stops and a free joint-space fallback makes
+        the final approach unpredictable. Try a few seeds and keep the first
+        solution whose descent plans fully; fall back to the plain move.
+        """
+        prof = self._profiles[robot]
+        moveit = self._moveit_clients[robot]
+        if not moveit.planning_services_ready():
+            return self._move_arm_to_pose(robot, approach_pose, label, vel_scale=vel_scale)
+        cur = self._get_joint_positions(robot)
+        seeds: List[Tuple[str, Optional[Dict[str, float]]]] = []
+        for key in ('pre_fold', 'home', 'carry'):
+            state = prof.srdf_states.get(key)
+            joints = moveit.get_group_state(prof.move_group_name, state) if state else None
+            if joints and all(joints != s for _, s in seeds):
+                seeds.append((key, joints))
+        seeds.append(('current', None))
+
+        tried: List[Dict[str, float]] = []
+        for seed_name, seed in seeds:
+            targets = moveit.ik_arm_targets(
+                prof.move_group_name, prof.tcp_frame, approach_pose, cur, seed_overrides=seed
+            )
+            if not targets or any(
+                all(abs(targets[k] - t.get(k, 1e9)) < 0.05 for k in targets) for t in tried
+            ):
+                continue
+            tried.append(targets)
+            start = dict(cur)
+            start.update(targets)
+            frac = moveit.cartesian_fraction(
+                prof.move_group_name, prof.tcp_frame, [final_pose.pose], prof.base_frame, start
+            )
+            self.get_logger().info(
+                f'[{label}] IK seed {seed_name!r}: Cartesian approach plans to {frac:.2f}'
+            )
+            if frac < self._APPROACH_MIN_FRACTION:
+                continue
+            if moveit.move_to_joints(
+                prof.move_group_name, targets, label, tol=prof.arm_joint_tolerance,
+                vel_scale=vel_scale,
+            ):
+                self._sim_sleep(0.3)
+                self._settle_tcp(robot, approach_pose, label)
+                return True
+        self.get_logger().warn(
+            f'[{label}] No IK seed gives a collision-free straight approach; '
+            'using the default move.'
+        )
+        return self._move_arm_to_pose(robot, approach_pose, label, vel_scale=vel_scale)
+
+    _TCP_REACH_TOL_M = 0.015
+    _TCP_SETTLE_TOL_M = 0.008
+    _TCP_SETTLE_TIMEOUT_S = 3.0
+
+    def _tcp_error(self, robot: str, target: PoseStamped) -> Optional[Tuple[float, ...]]:
+        """Return `(err, ex, ey, ez)` of the real TCP (TF from joint states) vs `target`."""
+        prof = self._profiles[robot]
+        if target.header.frame_id != prof.base_frame:
+            return None
+        tcp_world = self._get_tcp_world_pose(robot)
+        tcp_b = self._to_robot_base(robot, *tcp_world[:3]) if tcp_world is not None else None
+        if tcp_b is None:
+            return None
+        t = target.pose.position
+        ex, ey, ez = tcp_b[0] - t.x, tcp_b[1] - t.y, tcp_b[2] - t.z
+        return (math.sqrt(ex * ex + ey * ey + ez * ez), ex, ey, ez)
+
+    def _settle_tcp(self, robot: str, target: PoseStamped, label: str) -> Optional[float]:
+        """
+        Wait until the TCP has actually arrived at the commanded pose.
+
+        MoveIt reports success when the trajectory's time is up, but in Gazebo the
+        arm lags its trajectory: right after "success" the TCP is still 4-10 cm
+        short and needs 1.5-3 s (sim) to converge. Closing the gripper or
+        attaching before then grasps (and welds) the object at that offset.
+        """
+        res = self._tcp_error(robot, target)
+        waited = 0.0
+        while (
+            res is not None
+            and res[0] > self._TCP_SETTLE_TOL_M
+            and waited < self._TCP_SETTLE_TIMEOUT_S
+        ):
+            self._sim_sleep(0.1)
+            waited += 0.1
+            res = self._tcp_error(robot, target)
+        if res is None:
+            return None
+        err, ex, ey, ez = res
+        msg = (
+            f'[{label}] TCP reach error {err:.3f} m after {waited:.1f}s settle '
+            f'(actual - target in base = {ex:+.3f}, {ey:+.3f}, {ez:+.3f})'
+        )
+        if err > self._TCP_REACH_TOL_M:
+            self.get_logger().warn(msg + ': the arm did not reach the commanded pose.')
+        else:
+            self.get_logger().info(msg)
+        return err
 
     def _clear_attachment(self, robot: str, object_name: str) -> None:
         prof = self._profiles[robot]
@@ -1771,6 +2410,14 @@ class MobileRobotController(Node):
         if tcp_world is None or obj_pose is None:
             return f"Unable to verify attach proximity for '{object_name}'."
         dist = math.dist(tcp_world[:3], obj_pose[:3])
+        tcp_b = self._to_robot_base(robot, *tcp_world[:3])
+        obj_b = self._to_robot_base(robot, *obj_pose[:3])
+        if tcp_b is not None and obj_b is not None:
+            self.get_logger().info(
+                f"[attach] '{object_name}': object - tcp in base = "
+                f'({obj_b[0] - tcp_b[0]:+.3f}, {obj_b[1] - tcp_b[1]:+.3f}, '
+                f'{obj_b[2] - tcp_b[2]:+.3f}) m, dist={dist:.3f} m'
+            )
         if dist > prof.attach_max_distance_m:
             return (
                 f"Gripper too far from '{object_name}' to attach "
@@ -1838,6 +2485,26 @@ class MobileRobotController(Node):
             if cargo_pose is not None
             else None
         )
+        # An object resting on a large fixture (e.g. the conveyor belt) cannot be
+        # approached at manipulation_standoff from the object itself: that spot
+        # lies on the fixture. Stand off at the fixture's standoff distance,
+        # square to its long side and straight across from the object (not
+        # anywhere along the fixture, as a place may), then pulse closer.
+        support = None if cargo_match is not None else self._support_fixture_of(
+            wx, wy, pre_pick_z
+        )
+        support_name, support_pose = support if support is not None else (None, None)
+        nav_standoff = 0.95 if cargo_pose is not None else None
+        if support is not None:
+            pref_dist = max(prof.manipulation_standoff, prof.max_reach_m - 0.08)
+            nav_standoff = prof.standoff_distance
+            broadside_angles = self._fixture_side_angles(
+                support_name, support_pose, self._get_robot_pose(robot)
+            )
+            self.get_logger().info(
+                f"[{task_id}] '{object_name}' rests on large fixture '{support_name}'; "
+                f'approaching the fixture at {nav_standoff:.2f} m.'
+            )
 
         def _check_pick_ik() -> Optional[bool]:
             cur_obj = self._resolve_target_pose(object_name) or pose
@@ -1849,6 +2516,13 @@ class MobileRobotController(Node):
             )
             return self._check_poses_ik(robot, (pre_g, g_pose))
 
+        if cargo_match is None:     # never park the cargo robot carrying the object
+            approach_standoff = nav_standoff if nav_standoff is not None else pref_dist
+            self._clear_idle_robots_near(
+                robot, wx, wy, task_id, standoff=approach_standoff,
+                max_standoff=max(prof.max_reach_m, approach_standoff),
+                approach_angles=broadside_angles,
+            )
         fixture_scene_ids = self._add_nearby_fixture_obstacle(
             robot, wx, wy, exclude_names=(object_name,)
         )
@@ -1864,7 +2538,7 @@ class MobileRobotController(Node):
                 preferred_approach_angles=broadside_angles,
                 cargo_pose=cargo_pose,
                 reachability_fn=_check_pick_ik,
-                nav_standoff=0.95 if cargo_pose is not None else None,
+                nav_standoff=nav_standoff,
             )
             if not ok:
                 self._publish_feedback(
@@ -1911,12 +2585,12 @@ class MobileRobotController(Node):
             else:
                 bx, by, bz = base_pt
 
-            pre_grasp_pose, _, _ = self._build_pick_poses(
+            pre_grasp_pose, planned_grasp, _ = self._build_pick_poses(
                 prof, bx, by, bz, in_cargo_crate
             )
 
-            if not self._move_arm_to_pose(
-                robot, pre_grasp_pose, f'{task_id}_pre_grasp', vel_scale=0.4
+            if not self._move_to_approach_pose(
+                robot, pre_grasp_pose, planned_grasp, f'{task_id}_pre_grasp', vel_scale=0.4
             ):
                 self._publish_feedback(
                     plan_id, task_id, robot, status='failed', stage='pick',
@@ -1947,6 +2621,7 @@ class MobileRobotController(Node):
                 f'pitch={grasp_pitch:.2f}'
             )
 
+            obj_before_grasp = self._resolve_target_pose(object_name)
             if not self._move_arm_to_pose(
                 robot,
                 grasp_pose,
@@ -1961,6 +2636,17 @@ class MobileRobotController(Node):
                 )
                 return
 
+            obj_after_grasp = self._resolve_target_pose(object_name)
+            if obj_before_grasp is not None and obj_after_grasp is not None:
+                shift = math.dist(obj_before_grasp[:3], obj_after_grasp[:3])
+                if shift > 0.02:
+                    self.get_logger().warn(
+                        f"[{task_id}] '{object_name}' moved {shift:.3f} m during the grasp "
+                        f'approach (pushed by the gripper?): '
+                        f'{tuple(round(v, 3) for v in obj_before_grasp[:3])} -> '
+                        f'{tuple(round(v, 3) for v in obj_after_grasp[:3])}'
+                    )
+
             if prof.use_kinematic_attach:
                 attach_err = self._attach_kinematic_object(robot, object_name)
                 if attach_err is not None:
@@ -1973,6 +2659,7 @@ class MobileRobotController(Node):
                 self._close_gripper(
                     robot, f'{task_id}_close', for_attach=prof.use_kinematic_attach
                 )
+                and self._release_support_fixture(robot, fixture_scene_ids)
                 and self._move_arm_to_pose(
                     robot,
                     lift_pose,
@@ -2031,6 +2718,7 @@ class MobileRobotController(Node):
             if fixture_scene_ids:
                 self._scene_managers[robot].remove_objects(fixture_scene_ids)
 
+        self._back_out_after_pulses(robot, task_id)
         self._publish_feedback(
             plan_id, task_id, robot, status='success', stage='complete',
             detail=f"Picked '{object_name}'.",
@@ -2121,6 +2809,13 @@ class MobileRobotController(Node):
                 return False
             return self._check_poses_ik(robot, (pre_p, p_pose))
 
+        if not large_fixture and not is_cargo_target:
+            # Small fixtures (pedestals) have a single working spot; a wide
+            # fixture offers other spots along it instead.
+            self._clear_idle_robots_near(
+                robot, lx, ly, task_id, standoff=pref_dist,
+                max_standoff=max(max_dist, pref_dist), approach_angles=broadside_angles,
+            )
         fixture_scene_ids = self._add_nearby_fixture_obstacle(
             robot, lx, ly, preferred_fixture=location, exclude_names=(object_name,)
         )
@@ -2177,8 +2872,8 @@ class MobileRobotController(Node):
             )
 
             descend_ok = (
-                self._move_arm_to_pose(
-                    robot, pre_place_pose, f'{task_id}_pre_place', vel_scale=0.30
+                self._move_to_approach_pose(
+                    robot, pre_place_pose, place_pose, f'{task_id}_pre_place', vel_scale=0.30
                 )
                 and self._move_arm_to_pose(
                     robot, place_pose, f'{task_id}_place_descend',
@@ -2192,7 +2887,20 @@ class MobileRobotController(Node):
                 )
                 return
 
-            if not self._open_gripper(robot, f'{task_id}_release', pause_sim=0.3):
+            released = self._open_gripper(robot, f'{task_id}_release', pause_sim=0.3)
+            if not released and prof.use_kinematic_attach and object_name != 'object':
+                # Fingers jammed against the welded object (or a neighbour): drop
+                # the weld first so the object can settle, then open again.
+                self.get_logger().warn(
+                    f"[{task_id}] Release stalled; detaching '{object_name}' and retrying."
+                )
+                with self._attach_lock:
+                    if self._attached_objects.get(robot) == object_name:
+                        self._attached_objects[robot] = None
+                self._gz_detach(robot)
+                self._sim_sleep(0.5)
+                released = self._open_gripper(robot, f'{task_id}_release_retry', pause_sim=0.3)
+            if not released:
                 self._publish_feedback(
                     plan_id, task_id, robot, status='failed', stage='place',
                     detail=f"MoveIt 2 failed to open gripper during place at '{location}'.",
@@ -2247,6 +2955,7 @@ class MobileRobotController(Node):
                     )
                     return
 
+        self._back_out_after_pulses(robot, task_id)
         self._publish_feedback(
             plan_id, task_id, robot, status='success', stage='complete',
             detail=f"Placed '{object_name}' at '{location}'.",

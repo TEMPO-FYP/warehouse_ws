@@ -386,6 +386,23 @@ def generate_launch_description():
         condition=IfCondition(LaunchConfiguration('spawn_husky')),
     )
 
+    # Optional second Husky UR5e (e.g. for two-robot handoff tests); off by default.
+    husky_ur5e_2_args = [
+        DeclareLaunchArgument('spawn_husky_ur5e_2', default_value='false',
+                              choices=['true', 'false'],
+                              description='Spawn a second Husky A200 + UR5e'),
+        DeclareLaunchArgument('husky_ur5e_2_name', default_value='a200_0002',
+                              description='Gazebo model name for the second Husky UR5e'),
+        DeclareLaunchArgument('husky_ur5e_2_namespace', default_value='a200_0002',
+                              description='ROS namespace for the second Husky UR5e'),
+        DeclareLaunchArgument('husky_ur5e_2_x', default_value='0.0',
+                              description='Second Husky UR5e Spawn X'),
+        DeclareLaunchArgument('husky_ur5e_2_y', default_value='16.0',
+                              description='Second Husky UR5e Spawn Y (b1z1 spawn spot)'),
+        DeclareLaunchArgument('husky_ur5e_2_yaw', default_value='0.0',
+                              description='Second Husky UR5e Yaw'),
+    ]
+
     husky_ur5e_launch = GroupAction(
         actions=[
             IncludeLaunchDescription(
@@ -410,6 +427,32 @@ def generate_launch_description():
         ],
         scoped=True,
         condition=IfCondition(LaunchConfiguration('spawn_husky_ur5e')),
+    )
+
+    husky_ur5e_2_launch = GroupAction(
+        actions=[
+            IncludeLaunchDescription(
+                PythonLaunchDescriptionSource(
+                    os.path.join(pkg_husky_control, 'launch', 'husky_ur5e_bringup.launch.py')
+                ),
+                launch_arguments={
+                    'name': LaunchConfiguration('husky_ur5e_2_name'),
+                    'namespace': LaunchConfiguration('husky_ur5e_2_namespace'),
+                    'world_name': LaunchConfiguration('world_name'),
+                    'use_sim_time': LaunchConfiguration('use_sim_time'),
+                    'x': LaunchConfiguration('husky_ur5e_2_x'),
+                    'y': LaunchConfiguration('husky_ur5e_2_y'),
+                    'z': LaunchConfiguration('husky_ur5e_z'),
+                    'yaw': LaunchConfiguration('husky_ur5e_2_yaw'),
+                    'use_nav2': LaunchConfiguration('use_nav2'),
+                    'use_moveit': LaunchConfiguration('use_moveit'),
+                    'max_speed': LaunchConfiguration('husky_ur5e_max_speed'),
+                    'spawn_delay': effective_spawn_delay,
+                }.items(),
+            )
+        ],
+        scoped=True,
+        condition=IfCondition(LaunchConfiguration('spawn_husky_ur5e_2')),
     )
 
     tempo_pipeline_launch = TimerAction(
@@ -478,11 +521,13 @@ def generate_launch_description():
         husky_ur5e_z_arg,
         husky_ur5e_yaw_arg,
         husky_ur5e_max_speed_arg,
+        *husky_ur5e_2_args,
         warehouse_launch,
         b1z1_launch,
         b2_cargo_launch,
         bcr_arm_launch,
         husky_launch,
         husky_ur5e_launch,
+        husky_ur5e_2_launch,
         tempo_pipeline_launch,
     ])
