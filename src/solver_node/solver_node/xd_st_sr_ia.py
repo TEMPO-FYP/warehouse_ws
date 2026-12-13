@@ -571,9 +571,10 @@ def solve_xd_st_sr_ia(
         load_shared_resources,
     )
     spec = cfg.shared_resources if cfg.shared_resources is not None else load_shared_resources()
-    resource_rows = build_resource_rows(jobs, walks, world, spec)
-    conflict_rows = build_conflict_rows(jobs, robots, walks, world, spec)
-    zones = build_interference_zones(jobs, walks, world, spec)
+    resource_rows = build_resource_rows(jobs, walks, world, spec, split.object_locations)
+    conflict_rows = build_conflict_rows(jobs, robots, walks, world, spec,
+                                        split.object_locations)
+    zones = build_interference_zones(jobs, walks, world, spec, split.object_locations)
     side = resource_rows + conflict_rows
 
     def solve(rows: Sequence[SideConstraint]) -> XdSolution:

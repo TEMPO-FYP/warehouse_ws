@@ -551,3 +551,15 @@ def test_handoff_exemplar_lets_second_robot_approach_early():
     sched = {s['id']: s for s in out.extras['schedule']}
     assert sched['T5']['planned_start_s'] == pytest.approx(0.0)
     assert sched['T6']['planned_start_s'] >= sched['T4']['planned_finish_s'] - 1e-6
+
+
+def test_zone_lookup_follows_an_object_moved_by_an_earlier_step():
+    """A pick of an object handed over on the belt is a step in the belt's zone."""
+    from solver_node.xd_builders import job_zone_steps
+    world = _zone_world()                     # b1 starts on ped_1, outside the zone
+    pick = {'id': 'P', 'required_skills': ['pick'], 'args': {'object': 'b1'},
+            'dependencies': []}
+    job = Job(index=0, subtasks=[pick])
+    assert job_zone_steps(job, world, 'conveyor_station') == []
+    moved = {'P': {'b1': 'belt'}}             # an earlier place put b1 on the belt
+    assert job_zone_steps(job, world, 'conveyor_station', moved) == ['P']

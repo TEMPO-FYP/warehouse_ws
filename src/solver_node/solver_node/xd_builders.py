@@ -60,21 +60,36 @@ def load_shared_resources(path: str = '') -> Dict[str, Any]:
     return dict(_load_cached(resolved)) if resolved else {}
 
 
-def _target(subtask: Dict[str, Any]) -> Optional[str]:
+ObjectLocations = Dict[str, Dict[str, str]]
+
+
+def _target(subtask: Dict[str, Any],
+            object_locations: Optional[ObjectLocations] = None) -> Optional[str]:
+    """
+    Entity a step works at; a pick resolves to where an earlier step put the object.
+
+    ``object_locations`` is ``JobSplit.object_locations`` (step -> {object: location}).
+    """
     args = subtask.get('args', {}) or {}
-    return args.get('location') or args.get('object')
+    target = args.get('location') or args.get('object')
+    if target and not args.get('location'):
+        target = (object_locations or {}).get(subtask.get('id'), {}).get(target, target)
+    return target
 
 
-def job_zone_steps(job: Job, world: WorldModel, zone: str) -> List[str]:
+def job_zone_steps(job: Job, world: WorldModel, zone: str,
+                   object_locations: Optional[ObjectLocations] = None) -> List[str]:
     """Ids of the job's steps whose target lies in ``zone``."""
-    return [st['id'] for st in job.subtasks if world.zone_of(_target(st)) == zone]
+    return [st['id'] for st in job.subtasks
+            if world.zone_of(_target(st, object_locations)) == zone]
 
 
-def _uses(rule: Dict[str, Any], job: Job, steps: StepDurations, world: WorldModel) -> bool:
+def _uses(rule: Dict[str, Any], job: Job, steps: StepDurations, world: WorldModel,
+          object_locations: Optional[ObjectLocations] = None) -> bool:
     if 'route_between_levels' in rule:
         return steps.changes_level
     if 'visits_zone' in rule:
-        return bool(job_zone_steps(job, world, rule['visits_zone']))
+        return bool(job_zone_steps(job, world, rule['visits_zone'], object_locations))
     return False
 
 
@@ -83,6 +98,7 @@ def build_resource_rows(
     walks: List[List[StepDurations]],
     world: WorldModel,
     spec: Dict[str, Any],
+    object_locations: Optional[ObjectLocations] = None,
 ) -> List[SideConstraint]:
     """Mazzola side rows for every declared resource that some jobs must share."""
     rows: List[SideConstraint] = []
@@ -93,7 +109,7 @@ def build_resource_rows(
             continue
         coeffs = {(j.index, i): 1.0
                   for j in jobs for i, steps in enumerate(walks[j.index])
-                  if steps.feasible and _uses(rule, j, steps, world)}
+                  if steps.feasible and _uses(rule, j, steps, world, object_locations)}
         jobs_that_can_use = {j for j, _ in coeffs}
         if len(jobs_that_can_use) <= capacity:
             continue                     # the row can never bind
@@ -108,6 +124,7 @@ def build_conflict_rows(
     walks: List[List[StepDurations]],
     world: WorldModel,
     spec: Dict[str, Any],
+    object_locations: Optional[ObjectLocations] = None,
 ) -> List[SideConstraint]:
     """Pairwise rows x_ij + x_kl <= 1 for robots that must not share a zone."""
     rows: List[SideConstraint] = []
@@ -116,7 +133,7 @@ def build_conflict_rows(
         types = set(conflict.get('robot_types', []) or [])
         if not zone or not types:
             continue
-        in_zone = [j for j in jobs if job_zone_steps(j, world, zone)]
+        in_zone = [j for j in jobs if job_zone_steps(j, world, zone, object_locations)]
         typed = [i for i, r in enumerate(robots) if r.robot_type in types]
         name = str(conflict.get('name', f'conflict_{zone}'))
         for a, ja in enumerate(in_zone):
@@ -140,6 +157,7 @@ def build_interference_zones(
     walks: List[List[StepDurations]],
     world: WorldModel,
     spec: Dict[str, Any],
+    object_locations: Optional[ObjectLocations] = None,
 ) -> List[InterferenceZone]:
     """Interference zones that at least two jobs visit."""
     zones: List[InterferenceZone] = []
@@ -150,7 +168,7 @@ def build_interference_zones(
             continue
         members = {}
         for job in jobs:
-            steps = job_zone_steps(job, world, zone)
+            steps = job_zone_steps(job, world, zone, object_locations)
             robots = tuple(i for i, w in enumerate(walks[job.index]) if w.feasible)
             if steps and robots:
                 members[job.index] = (steps[0], robots)
