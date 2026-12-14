@@ -21,6 +21,7 @@ from solver_node.world_model import (
     resolve_scene_graph_path,
     WorldModel,
 )
+from solver_node.xd_auction import solve_xd_st_sr_ia_auction
 from solver_node.xd_builders import load_shared_resources
 from solver_node.xd_st_sr_ia import solve_xd_st_sr_ia
 from std_msgs.msg import String
@@ -35,6 +36,22 @@ SOLVER_REGISTRY: Dict[str, SolverFn] = {
     'ND[ST-SR-IA]': solve_nd_st_sr_ia,
     'XD[ST-SR-IA]': solve_xd_st_sr_ia,
 }
+
+# Alternative XD[ST-SR-IA] solvers, chosen by the 'xd_ia_method' parameter.
+XD_IA_METHODS: Dict[str, SolverFn] = {
+    'milp': solve_xd_st_sr_ia,
+    'auction': solve_xd_st_sr_ia_auction,
+}
+
+
+def build_registry(xd_ia_method: str = 'milp') -> Dict[str, SolverFn]:
+    """Return the subclass -> solver table with the selected XD[ST-SR-IA] method."""
+    if xd_ia_method not in XD_IA_METHODS:
+        raise ValueError(
+            f"xd_ia_method must be one of {sorted(XD_IA_METHODS)}, got '{xd_ia_method}'")
+    registry = dict(SOLVER_REGISTRY)
+    registry['XD[ST-SR-IA]'] = XD_IA_METHODS[xd_ia_method]
+    return registry
 
 
 def _naive_solver(subtasks, fleet, _world, _cfg) -> SolverOutcome:
@@ -71,6 +88,7 @@ class SolverNode(Node):
         self.declare_parameter('stationary_reach_m', 1.07)
         self.declare_parameter('shared_resources_path', '')
         self.declare_parameter('milp_time_limit_s', 10.0)
+        self.declare_parameter('xd_ia_method', 'milp')
 
         p = self.get_parameter
         self.cost_cfg = CostModelConfig(
@@ -81,6 +99,14 @@ class SolverNode(Node):
             shared_resources=load_shared_resources(str(p('shared_resources_path').value)),
             milp_time_limit_s=float(p('milp_time_limit_s').value),
         )
+
+        self.xd_ia_method = str(p('xd_ia_method').value)
+        try:
+            self.registry = build_registry(self.xd_ia_method)
+        except ValueError as exc:
+            self.get_logger().warn(f'{exc}; using milp.')
+            self.xd_ia_method = 'milp'
+            self.registry = build_registry('milp')
 
         scene_graph_path = resolve_scene_graph_path(str(p('scene_graph_path').value))
         self.base_world = WorldModel.from_scene_graph_file(scene_graph_path, load_nav_layers())
@@ -129,8 +155,8 @@ class SolverNode(Node):
             f"resource(s), {len(self.cost_cfg.shared_resources.get('conflicts', []))} "
             f"conflict(s), {len(self.cost_cfg.shared_resources.get('interference_zones', []))} "
             f'interference zone(s)\n'
-            f"  -> Routed solvers: {', '.join(sorted(SOLVER_REGISTRY))} "
-            f'(others -> {NAIVE_METHOD})'
+            f"  -> Routed solvers: {', '.join(sorted(self.registry))} "
+            f'(others -> {NAIVE_METHOD}); XD[ST-SR-IA] method: {self.xd_ia_method}'
         )
 
     # ---------------------------------------------------------------- helpers
@@ -200,7 +226,7 @@ class SolverNode(Node):
         itax_subclass = payload.get('itax_subclass') or 'ND[ST-SR-IA]'
         fleet = payload.get('fleet') or self.default_fleet
 
-        solver_fn = SOLVER_REGISTRY.get(itax_subclass)
+        solver_fn = self.registry.get(itax_subclass)
         if solver_fn is None:
             self.get_logger().warn(
                 f"No dedicated solver for '{itax_subclass}' yet; "
