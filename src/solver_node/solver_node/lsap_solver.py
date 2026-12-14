@@ -34,6 +34,12 @@ import math
 from typing import Any, Dict, List, Optional, Tuple
 
 import networkx as nx
+from solver_node.capabilities import (
+    load_environment_requirements,
+    missing_capabilities,
+    rules_of,
+    skill_capabilities,
+)
 from solver_node.hungarian import solve_assignment
 from solver_node.skill_facts import (
     load_skill_table,
@@ -62,6 +68,9 @@ class CostModelConfig:
     # XD environment coupling (resources / conflicts / interference zones), as in
     # llm_planner/knowledge_base/shared_resources.json. None = load that file.
     shared_resources: Optional[Dict[str, Any]] = None
+    # Capability rules of the environment, as in
+    # llm_planner/knowledge_base/environment_requirements.json. None = load that file.
+    environment_requirements: Optional[Dict[str, Any]] = None
 
     def action_time(self, skill: str) -> float:
         """Return the fixed execution time of one atomic skill, excluding travel."""
@@ -84,6 +93,7 @@ class RobotSpec:
     speed_m_s: Optional[float] = None
     active: bool = True
     robot_type: str = ''
+    capabilities: Optional[List[str]] = None  # None = unknown (no capability check)
 
     def has_skill(self, skill: str) -> bool:
         return self.skills is None or skill in self.skills
@@ -144,6 +154,7 @@ def normalize_fleet(fleet: Any) -> List[RobotSpec]:
             payload = raw_specs.get('payload_capacity_kg', info.get('payload_capacity_kg'))
             speed = raw_specs.get('speed_m_s', info.get('speed_m_s'))
             status = str(info.get('status', 'active')).lower()
+            caps = info.get('capabilities')
             specs.append(RobotSpec(
                 robot_id=str(robot_id),
                 skills=list(skills) if isinstance(skills, (list, tuple)) else None,
@@ -151,6 +162,7 @@ def normalize_fleet(fleet: Any) -> List[RobotSpec]:
                 speed_m_s=float(speed) if speed is not None else None,
                 active=status in ('active', 'ok', 'available', 'idle'),
                 robot_type=str(info.get('robot_type', '') or ''),
+                capabilities=list(caps) if isinstance(caps, (list, tuple)) else None,
             ))
     elif isinstance(fleet, (list, tuple)):
         specs = [RobotSpec(robot_id=str(r)) for r in fleet]
@@ -270,6 +282,10 @@ def subtask_durations(
       (``payload`` skill facts) must not exceed the robot's payload capacity.
     * ``object_locations`` (subtask id -> {object: location}) overrides where
       an object is picked up when an earlier step moved it (a handoff).
+    * Capabilities: the robot must have the ``required_capabilities`` of every
+      skill it performs and every capability that an environment rule asks for
+      this route (:mod:`solver_node.capabilities`), e.g. ``ramp_traversal``
+      when the route goes between floors.
     """
     def forbidden(why: str) -> StepDurations:
         return StepDurations(durations=None, reason=why)
@@ -300,12 +316,16 @@ def subtask_durations(
     durations: List[float] = []
     changes_level = False
     held: Dict[str, float] = {}
+    route_levels = {level} if pos is not None else set()
+    route_zones = set()
+    performed: List[str] = []
 
     for k, subtask in enumerate(subtasks):
         if k in already_true:
             durations.append(0.0)
             continue
         skill, target = _target_entity(subtask)
+        performed.extend(subtask.get('required_skills', []) or [])
         step = 0.0
 
         picked, dropped = payload_changes(facts[k])
@@ -331,10 +351,14 @@ def subtask_durations(
 
         moved = (object_locations or {}).get(subtask.get('id'), {})
         target_xy = world.position_of(moved.get(target, target) if skill == 'pick' else target)
+        zone = world.zone_of(moved.get(target, target) if skill == 'pick' else target)
+        if zone:
+            route_zones.add(zone)
         if mobile:
             if target_xy is not None:
                 target_level = world.level_of(
                     moved.get(target, target) if skill == 'pick' else target)
+                route_levels.add(target_level)
                 if pos is not None and speed > 0.0:
                     step += world.travel_distance(pos, level, target_xy, target_level) / speed
                 if pos is not None and target_level != level:
@@ -352,6 +376,14 @@ def subtask_durations(
         durations.append(step)
         for obj in dropped:
             held.pop(obj, None)
+
+    if robot.capabilities is not None:
+        spec = (cfg.environment_requirements if cfg.environment_requirements is not None
+                else load_environment_requirements())
+        missing, why = missing_capabilities(robot.capabilities, performed, route_levels,
+                                            route_zones, rules_of(spec), skill_capabilities())
+        if missing:
+            return forbidden(f'{robot.robot_id} lacks capability {missing} ({why})')
 
     return StepDurations(durations=durations, changes_level=changes_level)
 

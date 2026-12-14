@@ -228,48 +228,34 @@ class TestTaxonomyKnowledgeBase(unittest.TestCase):
     def test_load_fleet_instances(self):
         from llm_planner.taxonomy_classifier import load_fleet_instances
 
+        with open(self.kb_dir / "robot_fleet.json", "r", encoding="utf-8") as f:
+            counts = json.load(f)["fleet"]
+        with open(self.kb_dir / "robot_registry.json", "r", encoding="utf-8") as f:
+            registry = {r["robot_type"]: r for r in json.load(f)["robots"]}
+
         instances = load_fleet_instances()
-        self.assertIn("b1z1_1", instances)
-        self.assertNotIn("b1z1_2", instances)
-        self.assertIn("b2_cargo_1", instances)
-        self.assertNotIn("b2_cargo_2", instances)
-        self.assertIn("bcr_arm_1", instances)
-        self.assertIn("husky_a200_1", instances)
-        self.assertNotIn("husky_a200_2", instances)
-        self.assertIn("husky_ur5e_1", instances)
-        self.assertNotIn("husky_ur5e_2", instances)
+        expected = {f"{rtype}_{i}" for rtype, n in counts.items() for i in range(1, n + 1)}
+        self.assertEqual(set(instances), expected)
+        for instance_id, inst in instances.items():
+            reg = registry[inst["robot_type"]]
+            self.assertTrue(instance_id.startswith(inst["robot_type"] + "_"))
+            self.assertEqual(inst["skills"], reg["skill_ids"])
+            self.assertEqual(inst["capabilities"], reg["capabilities"])
+            self.assertEqual(inst["specs"], reg["specs"])
 
-        b1z1 = instances["b1z1_1"]
-        self.assertEqual(b1z1["robot_type"], "b1z1")
-        self.assertIn("navigate_to", b1z1["skills"])
-        self.assertIn("navigation", b1z1["capabilities"])
-        self.assertEqual(b1z1["specs"]["payload_capacity_kg"], 10.0)
-
-        b2_cargo = instances["b2_cargo_1"]
-        self.assertEqual(b2_cargo["robot_type"], "b2_cargo")
-        self.assertEqual(b2_cargo["skills"], ["navigate_to"])
-        self.assertEqual(b2_cargo["capabilities"], ["navigation"])
-        self.assertEqual(b2_cargo["specs"]["payload_capacity_kg"], 15.0)
-
-        arm = instances["bcr_arm_1"]
-        self.assertEqual(arm["robot_type"], "bcr_arm")
-        self.assertIn("manipulation", arm["capabilities"])
-        self.assertEqual(arm["specs"]["payload_capacity_kg"], 15.0)
-
-        husky = instances["husky_a200_1"]
-        self.assertEqual(husky["robot_type"], "husky_a200")
-        self.assertEqual(husky["skills"], ["navigate_to"])
-        self.assertEqual(husky["capabilities"], ["navigation"])
-        self.assertNotIn("manipulation", husky["capabilities"])
-        self.assertEqual(husky["specs"]["payload_capacity_kg"], 20.0)
-        self.assertEqual(husky["specs"]["speed_m_s"], 1.0)
-
-        husky_ur5e = instances["husky_ur5e_1"]
-        self.assertEqual(husky_ur5e["robot_type"], "husky_ur5e")
-        self.assertEqual(husky_ur5e["skills"], ["navigate_to", "pick", "place"])
-        self.assertEqual(husky_ur5e["capabilities"], ["navigation", "manipulation"])
-        self.assertEqual(husky_ur5e["specs"]["payload_capacity_kg"], 5.0)
-        self.assertEqual(husky_ur5e["specs"]["speed_m_s"], 1.0)
+    def test_registry_capability_vectors(self):
+        with open(self.kb_dir / "robot_registry.json", "r", encoding="utf-8") as f:
+            registry = {r["robot_type"]: r for r in json.load(f)["robots"]}
+        with open(self.kb_dir / "master_skills.json", "r", encoding="utf-8") as f:
+            skill_caps = {s["skill_id"]: s["required_capabilities"]
+                          for s in json.load(f)["skills"]}
+        for rtype, reg in registry.items():
+            for skill in reg["skill_ids"]:
+                for cap in skill_caps[skill]:
+                    self.assertIn(cap, reg["capabilities"], f"{rtype} has {skill} but not {cap}")
+        self.assertIn("ramp_traversal", registry["husky_ur5e"]["capabilities"])
+        self.assertNotIn("ramp_traversal", registry["husky_ur5e_flat"]["capabilities"])
+        self.assertNotIn("ramp_traversal", registry["bcr_arm"]["capabilities"])
 
     def test_load_fleet_instances_empty_files_log_errors(self):
         from unittest.mock import patch

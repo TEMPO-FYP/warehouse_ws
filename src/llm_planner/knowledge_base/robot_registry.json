@@ -4,7 +4,8 @@
       "robot_type": "b1z1",
       "capabilities": [
         "navigation",
-        "manipulation"
+        "manipulation",
+        "ramp_traversal"
       ],
       "skill_ids": [
         "navigate_to",
@@ -35,7 +36,8 @@
     {
       "robot_type": "b2_cargo",
       "capabilities": [
-        "navigation"
+        "navigation",
+        "ramp_traversal"
       ],
       "skill_ids": [
         "navigate_to"
@@ -49,7 +51,8 @@
     {
       "robot_type": "husky_a200",
       "capabilities": [
-        "navigation"
+        "navigation",
+        "ramp_traversal"
       ],
       "skill_ids": [
         "navigate_to"
@@ -62,6 +65,24 @@
     },
     {
       "robot_type": "husky_ur5e",
+      "capabilities": [
+        "navigation",
+        "manipulation",
+        "ramp_traversal"
+      ],
+      "skill_ids": [
+        "navigate_to",
+        "pick",
+        "place"
+      ],
+      "specs": {
+        "payload_capacity_kg": 5.0,
+        "speed_m_s": 1.0
+      },
+      "status": "active"
+    },
+    {
+      "robot_type": "husky_ur5e_flat",
       "capabilities": [
         "navigation",
         "manipulation"

@@ -1,0 +1,14 @@
+{
+  "description": "Capabilities that the environment asks of a robot. Read by solver_node (forbidden robot-job pairs) and by llm_planner (Stage 2 IA/TA count). A rule applies to a (job, robot) pair when the robot's route for the job matches 'when'; the robot must then have 'capability' in its registry capabilities. The skills' own required_capabilities (master_skills.json) are added to these.",
+  "capability_requirements": [
+    {
+      "name": "ramp",
+      "description": "The single-lane 12-degree ramp is the only route between the ground floor and the mezzanine.",
+      "capability": "ramp_traversal",
+      "when": {"route_between_levels": ["ground", "mezzanine"]}
+    }
+  ],
+  "format": {
+    "when": "One matcher: {\"route_between_levels\": [a, b]} (the route visits level a and level b) or {\"visits_zone\": \"<zone id>\"} (a step's target lies in the zone). The same matcher names as used_when in shared_resources.json."
+  }
+}
