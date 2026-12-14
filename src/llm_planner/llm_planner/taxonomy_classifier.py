@@ -213,10 +213,16 @@ class TaxonomyClassifier:
         objects: Dict[str, Any],
         fleet: Optional[Dict[str, Any]] = None,
         shared_resources: Optional[Dict[str, Any]] = None,
+        subtask_places: Optional[Dict[str, Dict[str, Any]]] = None,
     ) -> TaxonomyClassificationResult:
         """
         Classifies a candidate subtask DAG into an iTax subclass using full in-context
         taxonomy formalisms and exemplars, with automated validation and retry handling.
+
+        ``subtask_places`` (zone and floor of each subtask, from
+        ``capability_facts.subtask_places``) lets the plan check apply the
+        environment's capability rules (e.g. ramp_traversal) when it counts
+        the robots qualified for each leg.
         """
         active_fleet = fleet if fleet is not None else load_default_fleet()
         active_objects = objects
@@ -265,7 +271,8 @@ class TaxonomyClassifier:
             if not current_errors:
                 # 3. Consistency with the subtask DAG being classified
                 current_errors = validate_against_plan(
-                    parsed, subtasks, active_fleet, shared_resources, active_objects
+                    parsed, subtasks, active_fleet, shared_resources, active_objects,
+                    subtask_places=subtask_places,
                 )
 
             if not current_errors:
@@ -335,6 +342,7 @@ def classify_taxonomy(
     model: Optional[str] = None,
     max_retries: Optional[int] = None,
     shared_resources: Optional[Dict[str, Any]] = None,
+    subtask_places: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> TaxonomyClassificationResult:
     """
     Classifies a subtask DAG into an iTax subclass using a configured or cached classifier.
@@ -346,13 +354,15 @@ def classify_taxonomy(
             max_retries=max_retries if max_retries is not None else MAX_RETRIES,
         )
         return classifier.classify(subtasks, objects=objects, fleet=fleet,
-                                   shared_resources=shared_resources)
+                                   shared_resources=shared_resources,
+                                   subtask_places=subtask_places)
 
     global _default_taxonomy_classifier
     if _default_taxonomy_classifier is None:
         _default_taxonomy_classifier = TaxonomyClassifier()
     return _default_taxonomy_classifier.classify(subtasks, objects=objects, fleet=fleet,
-                                                 shared_resources=shared_resources)
+                                                 shared_resources=shared_resources,
+                                                 subtask_places=subtask_places)
 
 
 if __name__ == "__main__":

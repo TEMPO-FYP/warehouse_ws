@@ -1596,7 +1596,7 @@ def test_pick_from_belt_approaches_square_to_the_belt_on_the_real_map():
         node._pose_registry['test_block_6'] = (-5.831, 11.048, 0.535, (0.0, 0.0, 0.0, 1.0))
         node._pose_registry['a200_0002'] = (-3.91, 9.88, 0.13, yaw_quat_tuple(2.02))
         node._pose_registry['a200_0000'] = (-5.825, 11.832, 0.13, yaw_quat_tuple(-1.818))
-        node._scene_managers['husky_ur5e_2'] = node._scene_managers['b1z1_1']
+        node._scene_managers['husky_ur5e_flat_1'] = node._scene_managers['b1z1_1']
 
         captured = {}
 
@@ -1613,9 +1613,9 @@ def test_pick_from_belt_approaches_square_to_the_belt_on_the_real_map():
         node._ensure_aligned = fake_align
         feedbacks = []
         node._publish_feedback = lambda *a, **kw: feedbacks.append(kw)
-        node._execute_pick('p_belt', 'T6', 'husky_ur5e_2', {'object': 'test_block_6'})
+        node._execute_pick('p_belt', 'T6', 'husky_ur5e_flat_1', {'object': 'test_block_6'})
 
-        prof = node._profiles['husky_ur5e_2']
+        prof = node._profiles['husky_ur5e_flat_1']
         assert captured.get('location_name') is None   # anchored on the block, not the belt
         assert captured['nav_standoff'] == prof.standoff_distance
         assert captured['preferred_approach_angles'][0] == pytest.approx(-math.pi / 2.0)
@@ -1670,7 +1670,7 @@ def test_robot_moves_clear_of_the_belt_after_its_last_subtask():
         node._pose_registry['conveyor_belt::belt_surface'] = (0.0, 0.0, 0.5, (0.0, 0.0, 0.0, 1.0))
         poses = {
             'husky_ur5e_1': (-5.84, 12.05, 0.13, yaw_quat_tuple(-math.pi / 2.0)),  # faces belt
-            'husky_ur5e_2': (0.0, -3.0, 0.13, (0.0, 0.0, 0.0, 1.0)),
+            'husky_ur5e_flat_1': (0.0, -3.0, 0.13, (0.0, 0.0, 0.0, 1.0)),
         }
         node._get_robot_pose = lambda r: poses.get(r)
         node._home_poses['husky_ur5e_1'] = (0.0, 3.0, 0.0)
@@ -1683,7 +1683,7 @@ def test_robot_moves_clear_of_the_belt_after_its_last_subtask():
         node._send_nav_goal = fake_nav
 
         clear = node._clear_distance('husky_ur5e_1')
-        p1, p2 = node._profiles['husky_ur5e_1'], node._profiles['husky_ur5e_2']
+        p1, p2 = node._profiles['husky_ur5e_1'], node._profiles['husky_ur5e_flat_1']
         assert clear == pytest.approx(
             p2.standoff_distance + p2.robot_clearance_radius
             + p1.robot_clearance_radius + node._ROBOT_SEPARATION_MARGIN_M
@@ -1725,7 +1725,7 @@ def test_robot_still_moving_clear_is_waited_for_not_parked():
     node = _init_node_with_poses()
     try:
         poses = {
-            'husky_ur5e_2': (-3.90, 8.0, 0.13, (0.0, 0.0, 0.0, 1.0)),
+            'husky_ur5e_flat_1': (-3.90, 8.0, 0.13, (0.0, 0.0, 0.0, 1.0)),
             'husky_ur5e_1': (-3.93, 9.85, 0.13, (0.0, 0.0, 0.0, 1.0)),
         }
         node._get_robot_pose = lambda r: poses.get(r)
@@ -1741,7 +1741,7 @@ def test_robot_still_moving_clear_is_waited_for_not_parked():
             waits.append(1)
             poses['husky_ur5e_1'] = (-3.93, 7.0 - len(waits), 0.13, (0.0, 0.0, 0.0, 1.0))
         node._sim_sleep = moving_away
-        node._clear_idle_robots_near('husky_ur5e_2', -3.93, 10.95, 'T6', standoff=1.2,
+        node._clear_idle_robots_near('husky_ur5e_flat_1', -3.93, 10.95, 'T6', standoff=1.2,
                                      max_standoff=1.2,
                                      approach_angles=[-math.pi / 2.0, math.pi / 2.0])
         assert q.empty() and len(waits) >= 1
@@ -1757,7 +1757,7 @@ def test_idle_robot_blocking_a_pick_is_parked_but_busy_or_cargo_robots_are_not()
     node = _init_node_with_poses()
     try:
         poses = {
-            'husky_ur5e_2': (-3.90, 12.2, 0.13, (0.0, 0.0, 0.0, 1.0)),
+            'husky_ur5e_flat_1': (-3.90, 12.2, 0.13, (0.0, 0.0, 0.0, 1.0)),
             'husky_ur5e_1': (-3.93, 9.85, 0.13, (0.0, 0.0, 0.0, 1.0)),   # parked at the spot
         }
         node._get_robot_pose = lambda r: poses.get(r)
@@ -1768,7 +1768,7 @@ def test_idle_robot_blocking_a_pick_is_parked_but_busy_or_cargo_robots_are_not()
         node._robot_queues['husky_ur5e_1'] = q
 
         node._busy_robots.add('husky_ur5e_1')                      # busy: not touched
-        node._clear_idle_robots_near('husky_ur5e_2', -3.92, 10.95, 'T6')
+        node._clear_idle_robots_near('husky_ur5e_flat_1', -3.92, 10.95, 'T6')
         assert q.empty()
 
         node._busy_robots.discard('husky_ur5e_1')
@@ -1776,7 +1776,7 @@ def test_idle_robot_blocking_a_pick_is_parked_but_busy_or_cargo_robots_are_not()
         def drive_home(_s):                                         # simulate parking
             poses['husky_ur5e_1'] = (2.0, 1.0, 0.13, (0.0, 0.0, 0.0, 1.0))
         node._sim_sleep = drive_home
-        node._clear_idle_robots_near('husky_ur5e_2', -3.92, 10.95, 'T6')
+        node._clear_idle_robots_near('husky_ur5e_flat_1', -3.92, 10.95, 'T6')
         assert q.get_nowait() == {'internal': 'park', 'robot': 'husky_ur5e_1'}
 
         # With the approach's spot search (real map): only park when it really blocks.
@@ -1786,13 +1786,13 @@ def test_idle_robot_blocking_a_pick_is_parked_but_busy_or_cargo_robots_are_not()
         # Run 6: robot_base blocks the north side, husky_ur5e_1 the south -> park.
         poses['husky_ur5e_1'] = (-3.91, 9.96, 0.13, (0.0, 0.0, 0.0, 1.0))
         node._sim_sleep = drive_home
-        node._clear_idle_robots_near('husky_ur5e_2', -3.93, 10.95, 'T6', standoff=1.2,
+        node._clear_idle_robots_near('husky_ur5e_flat_1', -3.93, 10.95, 'T6', standoff=1.2,
                                      max_standoff=1.2, approach_angles=sides)
         assert q.get_nowait()['internal'] == 'park'
         # Runs 7-9: husky_ur5e_1 placed from the north; the south side is free -> stay.
         poses['husky_ur5e_1'] = (-5.84, 12.05, 0.13, (0.0, 0.0, 0.0, 1.0))
-        poses['husky_ur5e_2'] = (-3.90, 9.0, 0.13, (0.0, 0.0, 0.0, 1.0))
-        node._clear_idle_robots_near('husky_ur5e_2', -5.92, 11.05, 'T6', standoff=1.2,
+        poses['husky_ur5e_flat_1'] = (-3.90, 9.0, 0.13, (0.0, 0.0, 0.0, 1.0))
+        node._clear_idle_robots_near('husky_ur5e_flat_1', -5.92, 11.05, 'T6', standoff=1.2,
                                      max_standoff=1.2, approach_angles=sides)
         assert q.empty()
     finally:

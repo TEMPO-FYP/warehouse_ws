@@ -31,6 +31,7 @@ DEFAULT_ROBOT_START_POSES: Dict[str, Point] = {
     'bcr_arm_1': (1.75, 13.08),
     'husky_a200_1': (0.0, -5.0),
     'husky_ur5e_1': (0.0, -3.0),
+    'husky_ur5e_flat_1': (0.0, 16.0),   # a200_0002 (spawn_husky_ur5e_2)
 }
 
 _SRC_FALLBACK_SCENE_GRAPH = os.path.normpath(

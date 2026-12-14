@@ -305,6 +305,22 @@ class MissionPlanner:
         except Exception:  # never block planning on optional facts
             return {}
 
+    @staticmethod
+    def _subtask_places(grounded_scene: Any,
+                        subtasks: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """Zone and floor of each subtask for the capability check (empty if unavailable)."""
+        from llm_planner.capability_facts import subtask_places
+        from llm_planner.scene_graph_grounder import load_scene_graph
+
+        try:
+            return subtask_places(
+                subtasks,
+                load_scene_graph(),
+                getattr(grounded_scene, "objects_metadata", None) or {},
+            )
+        except Exception:  # never block planning on optional facts
+            return {}
+
     def plan_and_classify(
         self,
         instruction: str,
@@ -354,6 +370,7 @@ class MissionPlanner:
             model=self.model,
             max_retries=self.max_retries,
             shared_resources=shared_resources,
+            subtask_places=self._subtask_places(grounded_scene, subtasks),
         )
 
         combined_errors = list(decomp.errors) + list(tax_result.errors)

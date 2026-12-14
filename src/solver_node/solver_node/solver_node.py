@@ -6,6 +6,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 import rclpy
 from rclpy.node import Node
+from solver_node.capabilities import load_environment_requirements, rules_of
 from solver_node.lsap_solver import (
     CostModelConfig,
     format_cost_matrix,
@@ -89,6 +90,7 @@ class SolverNode(Node):
         self.declare_parameter('shared_resources_path', '')
         self.declare_parameter('milp_time_limit_s', 10.0)
         self.declare_parameter('xd_ia_method', 'milp')
+        self.declare_parameter('environment_requirements_path', '')
 
         p = self.get_parameter
         self.cost_cfg = CostModelConfig(
@@ -98,6 +100,8 @@ class SolverNode(Node):
             stationary_reach_m=float(p('stationary_reach_m').value),
             shared_resources=load_shared_resources(str(p('shared_resources_path').value)),
             milp_time_limit_s=float(p('milp_time_limit_s').value),
+            environment_requirements=load_environment_requirements(
+                str(p('environment_requirements_path').value)),
         )
 
         self.xd_ia_method = str(p('xd_ia_method').value)
@@ -155,6 +159,8 @@ class SolverNode(Node):
             f"resource(s), {len(self.cost_cfg.shared_resources.get('conflicts', []))} "
             f"conflict(s), {len(self.cost_cfg.shared_resources.get('interference_zones', []))} "
             f'interference zone(s)\n'
+            f'  -> Capability rules: '
+            f'{len(rules_of(self.cost_cfg.environment_requirements))}\n'
             f"  -> Routed solvers: {', '.join(sorted(self.registry))} "
             f'(others -> {NAIVE_METHOD}); XD[ST-SR-IA] method: {self.xd_ia_method}'
         )

@@ -7,6 +7,11 @@ semantic, and mathematical consistency rules.
 
 from typing import Any, Dict, List, Optional
 
+from llm_planner.capability_facts import (
+    load_environment_requirements,
+    requirement_rules,
+    rule_applies,
+)
 from llm_planner.resource_facts import resource_coupling
 
 # The 7 canonical target subclasses supported in TEMPO
@@ -266,15 +271,23 @@ def qualified_robot_count(fleet: Dict[str, Any]) -> int:
 
 
 def _job_needs(subtasks: List[Dict[str, Any]], job_of: Dict[str, Any],
-               objects: Optional[Dict[str, Any]]) -> Dict[Any, Dict[str, Any]]:
-    """Per job: does it pick/place, does it travel, the heaviest object it picks."""
+               objects: Optional[Dict[str, Any]],
+               subtask_places: Optional[Dict[str, Dict[str, Any]]] = None,
+               ) -> Dict[Any, Dict[str, Any]]:
+    """Per job: pick/place?, travel?, heaviest object picked, floors and zones of its stops."""
     needs: Dict[Any, Dict[str, Any]] = {}
     for task in subtasks:
         tid = task.get("id") if isinstance(task, dict) else None
         if tid not in job_of:
             continue
         need = needs.setdefault(job_of[tid], {"manipulation": False, "navigation": False,
-                                              "weight_kg": 0.0})
+                                              "weight_kg": 0.0, "levels": set(),
+                                              "zones": set()})
+        place = (subtask_places or {}).get(tid) or {}
+        if place.get("floor"):
+            need["levels"].add(place["floor"])
+        if place.get("zone"):
+            need["zones"].add(place["zone"])
         skill = _skill(task)
         if skill in ("pick", "place"):
             need["manipulation"] = True
@@ -287,13 +300,23 @@ def _job_needs(subtasks: List[Dict[str, Any]], job_of: Dict[str, Any],
     return needs
 
 
-def _can_do(spec: Dict[str, Any], need: Dict[str, Any]) -> bool:
+def _required_by_rules(need: Dict[str, Any], rules: List[Dict[str, Any]]) -> List[str]:
+    """Capabilities that environment rules ask of the job (from its stops only)."""
+    return sorted({str(r["capability"]) for r in rules
+                   if rule_applies(r["when"], need.get("levels", set()),
+                                   need.get("zones", set()))})
+
+
+def _can_do(spec: Dict[str, Any], need: Dict[str, Any],
+            rules: Optional[List[Dict[str, Any]]] = None) -> bool:
     caps = spec.get("capabilities")
     if caps is not None:
         if need["manipulation"] and "manipulation" not in caps:
             return False
         if need["navigation"] and "navigation" not in caps:
             return False              # a stationary arm cannot do a leg that travels
+        if any(c not in caps for c in _required_by_rules(need, rules or [])):
+            return False              # e.g. ramp_traversal for a leg between floors
     payload = spec.get("payload_capacity_kg")
     return not (isinstance(payload, (int, float)) and need["weight_kg"] > payload)
 
@@ -302,23 +325,33 @@ def match_jobs_to_robots(
     subtasks: List[Dict[str, Any]],
     fleet: Dict[str, Any],
     objects: Optional[Dict[str, Any]] = None,
+    subtask_places: Optional[Dict[str, Dict[str, Any]]] = None,
+    requirements: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
     Give each job (``assign_jobs``) a different robot that can do it, as far as possible.
 
     A robot can take a job when it has ``manipulation`` for a pick/place,
-    ``navigation`` for a job that travels, and a payload of at least the heaviest
-    object the job picks (``objects[name]["weight_kg"]``; skipped when unknown).
+    ``navigation`` for a job that travels, a payload of at least the heaviest
+    object the job picks (``objects[name]["weight_kg"]``; skipped when unknown),
+    and every capability an environment rule asks for the job's stops
+    (``subtask_places`` from ``capability_facts.subtask_places``; rules from
+    ``requirements``, else environment_requirements.json). Without
+    ``subtask_places`` no rule applies.
     Robot types are expanded by ``count`` and matched by augmenting paths.
 
     :return: ``{"jobs": n, "matched": m, "robots": robots able to do some job,
         "unfit": [jobs no robot type can do]}``.
     """
     job_of = assign_jobs(subtasks)
-    needs = _job_needs(subtasks, job_of, objects)
+    needs = _job_needs(subtasks, job_of, objects, subtask_places)
+    rules: List[Dict[str, Any]] = []
+    if subtask_places:
+        rules = requirement_rules(requirements if requirements is not None
+                                  else load_environment_requirements())
     robots = [spec for spec in (fleet or {}).values() if isinstance(spec, dict)
               for _ in range(int(spec.get("count", 0) or 0))]
-    able = {job: [r for r, spec in enumerate(robots) if _can_do(spec, need)]
+    able = {job: [r for r, spec in enumerate(robots) if _can_do(spec, need, rules)]
             for job, need in needs.items()}
     owner: Dict[int, Any] = {}
 
@@ -363,13 +396,16 @@ def validate_against_plan(
     fleet: Optional[Dict[str, Any]] = None,
     shared_resources: Optional[Dict[str, Any]] = None,
     objects: Optional[Dict[str, Any]] = None,
+    subtask_places: Optional[Dict[str, Dict[str, Any]]] = None,
+    requirements: Optional[Dict[str, Any]] = None,
 ) -> List[str]:
     """
     Check a schema-valid classification against the subtask DAG it classifies.
 
     - SR missions (given the fleet): IA exactly when every job (``assign_jobs``:
       legs, plus subtasks linked to no leg) can get its own robot able to do it
-      (``match_jobs_to_robots``; object weights from ``objects``) and
+      (``match_jobs_to_robots``; object weights from ``objects``; capabilities
+      the job's stops need from ``subtask_places`` + ``requirements``) and
       no shared resource is over capacity (the XD solver treats an over-capacity
       resource as time-extended: under IA its limit covers the whole mission).
     - ND is impossible when a dependency links two different legs, a temporal
@@ -382,7 +418,7 @@ def validate_against_plan(
     th, dep = axes.get("time_horizon"), axes.get("dependency")
     errors: List[str] = []
     if fleet is not None and axes.get("task_model") == "SR":
-        fit = match_jobs_to_robots(subtasks, fleet, objects)
+        fit = match_jobs_to_robots(subtasks, fleet, objects, subtask_places, requirements)
         n_jobs, matched = fit["jobs"], fit["matched"]
         over = sorted(
             str(r.get("name", "resource"))
@@ -404,8 +440,9 @@ def validate_against_plan(
                     why = (f"the plan has {n_jobs} single-robot jobs (legs, plus tasks "
                            f"linked to no leg) but at most {matched} of them can each get "
                            f"their own qualified robot (one that can pick and place, travel "
-                           f"if the leg travels, and lift its object): {n_jobs} > {matched} "
-                           f"-> TA (step 3 rule)")
+                           f"if the leg travels, lift its object, and has the capabilities the "
+                           f"leg's route needs, e.g. ramp_traversal between floors): "
+                           f"{n_jobs} > {matched} -> TA (step 3 rule)")
                 errors.append(
                     f"PLAN_CONTRADICTION: time_horizon '{th}' but {why}. Keep step 3's "
                     f"count and make step 4 and the axes consistent with it."

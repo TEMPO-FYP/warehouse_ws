@@ -249,4 +249,4 @@ robot_instances:
   bcr_arm_1: "bcr_arm"
   husky_a200_1: "husky_a200"
   husky_ur5e_1: "husky_ur5e"
-  husky_ur5e_2: "husky_ur5e_2"
+  husky_ur5e_flat_1: "husky_ur5e_2"   # type husky_ur5e_flat (no ramp_traversal); a200_0002
