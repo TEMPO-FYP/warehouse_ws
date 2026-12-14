@@ -6,6 +6,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 import rclpy
 from rclpy.node import Node
+from solver_node.allocation_report import fleet_capability_lines, forbidden_pair_lines
 from solver_node.capabilities import load_environment_requirements, rules_of
 from solver_node.lsap_solver import (
     CostModelConfig,
@@ -188,6 +189,24 @@ class SolverNode(Node):
                     tr = tf.transform.translation
                     self.base_world.set_robot_position(robot_id, (tr.x, tr.y), tr.z)
 
+    def _capability_report(self, fleet: Any) -> str:
+        """Log lines: the capabilities of each robot in this plan's fleet."""
+        try:
+            lines = fleet_capability_lines(fleet, self.cost_cfg.environment_requirements)
+        except Exception as exc:  # logging must never break allocation
+            return f'\n  - Robot capabilities: not available ({exc})'
+        return ('\n  - Robot capabilities:' + ''.join(f'\n      {line}' for line in lines)
+                if lines else '')
+
+    def _forbidden_report(self, outcome, subtasks, fleet, world) -> str:
+        """Log lines: why each 'inf' cell of the cost matrix is forbidden."""
+        try:
+            lines = forbidden_pair_lines(outcome, subtasks, fleet, world, self.cost_cfg)
+        except Exception as exc:  # logging must never break allocation
+            return f'\n  - Forbidden pairs: not available ({exc})'
+        return ('\n  - Forbidden pairs:' + ''.join(f'\n      {line}' for line in lines)
+                if lines else '')
+
     def _mission_world(self, payload: Dict[str, Any]) -> WorldModel:
         with self._world_lock:
             world = self.base_world.copy()
@@ -240,8 +259,10 @@ class SolverNode(Node):
             )
             solver_fn = _naive_solver
 
+        world: Optional[WorldModel] = None
         try:
-            outcome = solver_fn(subtasks, fleet, self._mission_world(payload), self.cost_cfg)
+            world = self._mission_world(payload)
+            outcome = solver_fn(subtasks, fleet, world, self.cost_cfg)
         except Exception as exc:  # never let one bad plan kill the node
             self.get_logger().error(f"Solver for '{itax_subclass}' raised: {exc}")
             outcome = SolverOutcome(status='error', solver_method='none', reason=str(exc))
@@ -300,6 +321,7 @@ class SolverNode(Node):
             else:
                 log += f'\n  - Total cost:  {outcome.total_cost:.1f} s (estimated)'
             labels = outcome.cost_matrix_rows or None
+            log += self._capability_report(fleet)
             log += '\n  - Cost matrix (s):\n' + format_cost_matrix(outcome, labels)
             for a in outcome.assignment:
                 label = labels[a['task_index']] if labels else f"chain_{a['task_index']}"
@@ -309,6 +331,7 @@ class SolverNode(Node):
                     + (f", done by {a['estimated_finish_s']:.1f} s)"
                        if 'estimated_finish_s' in a else ')')
                 )
+            log += self._forbidden_report(outcome, subtasks, fleet, world)
         self.get_logger().info(log)
 
 
