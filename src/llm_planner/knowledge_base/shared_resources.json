@@ -1,5 +1,5 @@
 {
-  "description": "Environment-level sources of cross-schedule (XD) coupling. Read by llm_planner (to show Stage 2 the facts) and by solver_node (to build Mazzola side rows, conflict rows and interference delays). Under instantaneous assignment (IA) every limit applies to the whole mission at once, not to time windows.",
+  "description": "Environment-level sources of cross-schedule (XD) coupling. Read by llm_planner (to show Stage 2 the facts) and by solver_node (to build Mazzola side rows, conflict rows and interference delays). A resource's capacity is the number of robots that may use it at the same time: robots that need it take turns (a cross-schedule dependency, XD), and each job keeps its own robot (IA). Solver default xd_ia_method milp_turns models this; xd_ia_method milp keeps the older count model (at most capacity jobs use it in the whole mission).",
   "resources": [
     {
       "name": "ramp",

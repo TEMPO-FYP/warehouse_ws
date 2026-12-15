@@ -138,7 +138,7 @@ class TestSolverNode(unittest.TestCase):
         })
         out = payload['output']
         assert out['status'] == 'ok', out.get('reason')
-        assert out['solver_method'] == 'milp_highs_makespan'
+        assert out['solver_method'] == 'milp_highs_makespan_turns'   # default xd_ia_method
         assert out['cross_edges'] == [['T2', 'T4']]
         robots = {st['id']: st['robot'] for st in out['subtasks']}
         assert robots['T1'] == robots['T2'] != robots['T3'] == robots['T4']

@@ -26,6 +26,7 @@ from solver_node.world_model import (
 from solver_node.xd_auction import solve_xd_st_sr_ia_auction
 from solver_node.xd_builders import load_shared_resources
 from solver_node.xd_st_sr_ia import solve_xd_st_sr_ia
+from solver_node.xd_turns import solve_xd_st_sr_ia_turns
 from std_msgs.msg import String
 from tf2_msgs.msg import TFMessage
 
@@ -40,13 +41,17 @@ SOLVER_REGISTRY: Dict[str, SolverFn] = {
 }
 
 # Alternative XD[ST-SR-IA] solvers, chosen by the 'xd_ia_method' parameter.
+# milp_turns (default): shared resources are used one robot at a time (robots take turns);
+# milp: the count model (at most `capacity` jobs use a resource in the whole mission).
+DEFAULT_XD_IA_METHOD = 'milp_turns'
 XD_IA_METHODS: Dict[str, SolverFn] = {
+    'milp_turns': solve_xd_st_sr_ia_turns,
     'milp': solve_xd_st_sr_ia,
     'auction': solve_xd_st_sr_ia_auction,
 }
 
 
-def build_registry(xd_ia_method: str = 'milp') -> Dict[str, SolverFn]:
+def build_registry(xd_ia_method: str = DEFAULT_XD_IA_METHOD) -> Dict[str, SolverFn]:
     """Return the subclass -> solver table with the selected XD[ST-SR-IA] method."""
     if xd_ia_method not in XD_IA_METHODS:
         raise ValueError(
@@ -90,7 +95,7 @@ class SolverNode(Node):
         self.declare_parameter('stationary_reach_m', 1.07)
         self.declare_parameter('shared_resources_path', '')
         self.declare_parameter('milp_time_limit_s', 10.0)
-        self.declare_parameter('xd_ia_method', 'milp')
+        self.declare_parameter('xd_ia_method', DEFAULT_XD_IA_METHOD)
         self.declare_parameter('environment_requirements_path', '')
 
         p = self.get_parameter
@@ -109,9 +114,9 @@ class SolverNode(Node):
         try:
             self.registry = build_registry(self.xd_ia_method)
         except ValueError as exc:
-            self.get_logger().warn(f'{exc}; using milp.')
-            self.xd_ia_method = 'milp'
-            self.registry = build_registry('milp')
+            self.get_logger().warn(f'{exc}; using {DEFAULT_XD_IA_METHOD}.')
+            self.xd_ia_method = DEFAULT_XD_IA_METHOD
+            self.registry = build_registry(DEFAULT_XD_IA_METHOD)
 
         scene_graph_path = resolve_scene_graph_path(str(p('scene_graph_path').value))
         self.base_world = WorldModel.from_scene_graph_file(scene_graph_path, load_nav_layers())
