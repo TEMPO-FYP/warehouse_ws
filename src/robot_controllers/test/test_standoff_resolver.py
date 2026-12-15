@@ -235,3 +235,78 @@ def test_conveyor_belt_wide_anchors_avoid_robot_base_and_other_robot():
     assert math.hypot(gx - (-4.29), gy - 10.13) >= 1.13 - 1e-6
     # Ensure spot is not colliding with stationary robot_base around (-4.5, 11.75).
     assert gx > -4.0 or gy < 11.0
+
+
+# Husky UR5e profile values (config/robot_profiles.yaml): a 1.1 x 0.9 m footprint.
+HUSKY_STANDOFF = 0.70
+HUSKY_CLEARANCE = 0.72
+HUSKY_MAX_REACH = 0.93
+HUSKY_STARTS = [(0.0, -3.0), (0.0, 16.0)]   # a200_0000, a200_0002 bringup poses
+
+
+def _footprint_hits_obstacle(occ, x, y, yaw, ignore, half_l=0.55, half_w=0.45):
+    """Return True if the rotated Husky rectangle covers an occupied cell not in `ignore`."""
+    c, s = math.cos(yaw), math.sin(yaw)
+    for a in np.arange(-half_l, half_l + 1e-9, 0.05):
+        for b in np.arange(-half_w, half_w + 1e-9, 0.05):
+            wx, wy = x + a * c - b * s, y + a * s + b * c
+            col = int(math.floor((wx - occ.origin_x) / occ.resolution))
+            row = int(math.floor((wy - occ.origin_y) / occ.resolution))
+            if occ._occupied[row, col] and (row, col) not in ignore:
+                return True
+    return False
+
+
+def test_target_cells_small_object_only(tmp_path: Path):
+    """A lone pedestal is the target's own blob; a blob joined to a wall is not."""
+    mask = np.zeros((60, 60), dtype=bool)
+    mask[29:32, 29:32] = True          # 0.3 m pedestal at (3.0, 3.0)
+    mask[:, 50] = True                 # wall at x = 5.0
+    mask[10:13, 47:50] = True          # object at (4.85, 1.15) touching the wall
+    occ = _make_synthetic_map(tmp_path, mask)
+    assert len(occ.target_cells(3.05, 3.05)) == 9
+    assert occ.target_cells(4.85, 1.15) == frozenset()     # joined to the wall
+    assert occ.target_cells(1.0, 1.0) == frozenset()       # free space
+    assert not occ.is_world_free(3.05, 3.75, 0.72)
+    assert occ.is_world_free(3.05, 3.75, 0.72, ignore_cells=occ.target_cells(3.05, 3.05))
+
+
+def test_husky_pedestal_9_standoff_clear_of_mezzanine_edge():
+    """
+    Pedestal 9 is 0.9 m from the mezzanine edge (x = -15.6).
+
+    The old search never passed (the 0.72 m circle always touched the pedestal),
+    so the controller used the unchecked fallback toward the robot: south-east of
+    the pedestal, with the footprint through the edge wall. Nav2 could not reach it.
+    """
+    occ = _get_warehouse_map()
+    tx, ty = -16.5, 16.0
+    own = occ.target_cells(tx, ty)
+    assert own, 'pedestal 9 should be a small blob in the map'
+    for rx, ry in HUSKY_STARTS:
+        res = occ.find_standoff_pose_checked(
+            tx, ty, 0.0, rx, ry, HUSKY_STANDOFF, HUSKY_CLEARANCE,
+            max_standoff_dist=HUSKY_MAX_REACH,
+        )
+        assert res is not None
+        gx, gy, gyaw = res
+        assert not _footprint_hits_obstacle(occ, gx, gy, gyaw, own)
+        assert gx < -16.3          # not on the edge side
+
+
+def test_husky_open_pedestals_keep_the_direct_approach():
+    """In open space the goal is unchanged: 0.70 m from the pedestal, toward the robot."""
+    occ = _get_warehouse_map()
+    pedestals = {'P1': (-15.3, 0.87), 'P3': (-27.23, 0.06), 'P4': (-2.34, 0.77),
+                 'P5': (-12.0, -3.0), 'P10': (-24.0, 20.0)}
+    for tx, ty in pedestals.values():
+        for rx, ry in HUSKY_STARTS:
+            res = occ.find_standoff_pose_checked(
+                tx, ty, 0.0, rx, ry, HUSKY_STANDOFF, HUSKY_CLEARANCE,
+                max_standoff_dist=HUSKY_MAX_REACH,
+            )
+            assert res is not None
+            gx, gy, _ = res
+            ang = math.atan2(ry - ty, rx - tx)
+            assert math.hypot(gx - (tx + HUSKY_STANDOFF * math.cos(ang)),
+                              gy - (ty + HUSKY_STANDOFF * math.sin(ang))) < 1e-6

@@ -1,0 +1,261 @@
+{
+  "id": "sample-xd-0001",
+  "plan_id": "sample-xd-0001",
+  "itax_subclass": "XD[ST-SR-IA]",
+  "output": {
+    "status": "ok",
+    "solver_method": "milp_highs_makespan",
+    "subtasks": [
+      {
+        "id": "T1",
+        "description": "navigate_to test_pedestal_9",
+        "required_skills": [
+          "navigate_to"
+        ],
+        "args": {
+          "location": "test_pedestal_9"
+        },
+        "dependencies": [],
+        "robot": "husky_ur5e_1"
+      },
+      {
+        "id": "T2",
+        "description": "pick test_block_9",
+        "required_skills": [
+          "pick"
+        ],
+        "args": {
+          "object": "test_block_9"
+        },
+        "dependencies": [
+          "T1"
+        ],
+        "robot": "husky_ur5e_1"
+      },
+      {
+        "id": "T3",
+        "description": "navigate_to conveyor_belt",
+        "required_skills": [
+          "navigate_to"
+        ],
+        "args": {
+          "location": "conveyor_belt"
+        },
+        "dependencies": [
+          "T2"
+        ],
+        "robot": "husky_ur5e_1"
+      },
+      {
+        "id": "T4",
+        "description": "place test_block_9 conveyor_belt",
+        "required_skills": [
+          "place"
+        ],
+        "args": {
+          "object": "test_block_9",
+          "location": "conveyor_belt"
+        },
+        "dependencies": [
+          "T3"
+        ],
+        "robot": "husky_ur5e_1"
+      },
+      {
+        "id": "T5",
+        "description": "navigate_to conveyor_belt",
+        "required_skills": [
+          "navigate_to"
+        ],
+        "args": {
+          "location": "conveyor_belt"
+        },
+        "dependencies": [],
+        "robot": "husky_ur5e_flat_1"
+      },
+      {
+        "id": "T6",
+        "description": "pick test_block_9",
+        "required_skills": [
+          "pick"
+        ],
+        "args": {
+          "object": "test_block_9"
+        },
+        "dependencies": [
+          "T4",
+          "T5"
+        ],
+        "robot": "husky_ur5e_flat_1"
+      },
+      {
+        "id": "T7",
+        "description": "navigate_to test_pedestal_5",
+        "required_skills": [
+          "navigate_to"
+        ],
+        "args": {
+          "location": "test_pedestal_5"
+        },
+        "dependencies": [
+          "T6"
+        ],
+        "robot": "husky_ur5e_flat_1"
+      },
+      {
+        "id": "T8",
+        "description": "place test_block_9 test_pedestal_5",
+        "required_skills": [
+          "place"
+        ],
+        "args": {
+          "object": "test_block_9",
+          "location": "test_pedestal_5"
+        },
+        "dependencies": [
+          "T7"
+        ],
+        "robot": "husky_ur5e_flat_1"
+      }
+    ],
+    "assignment": [
+      {
+        "task_index": 0,
+        "job_index": 0,
+        "objects": [
+          "test_block_9"
+        ],
+        "subtask_ids": [
+          "T1",
+          "T2",
+          "T3",
+          "T4"
+        ],
+        "robot": "husky_ur5e_1",
+        "estimated_cost_s": 175.083,
+        "estimated_finish_s": 190.083
+      },
+      {
+        "task_index": 1,
+        "job_index": 1,
+        "objects": [
+          "test_block_9"
+        ],
+        "subtask_ids": [
+          "T5",
+          "T6",
+          "T7",
+          "T8"
+        ],
+        "robot": "husky_ur5e_flat_1",
+        "estimated_cost_s": 87.609,
+        "estimated_finish_s": 265.966
+      }
+    ],
+    "total_cost": 265.966,
+    "cost_matrix": {
+      "rows": [
+        "job_0(test_block_9)",
+        "job_1(test_block_9)"
+      ],
+      "cols": [
+        "husky_ur5e_1",
+        "husky_ur5e_flat_1"
+      ],
+      "values": [
+        [
+          175.083,
+          null
+        ],
+        [
+          95.588,
+          87.609
+        ]
+      ],
+      "unit": "estimated_seconds"
+    },
+    "objective": "lexicographic(makespan, sum_job_finish)",
+    "makespan_s": 265.966,
+    "sum_job_finish_s": 456.049,
+    "optimal": true,
+    "cross_edges": [
+      [
+        "T4",
+        "T6"
+      ]
+    ],
+    "timing_constraints": [
+      {
+        "p": "T4",
+        "q": "T6",
+        "kind": "after"
+      }
+    ],
+    "side_constraints": [],
+    "interference": [
+      {
+        "name": "conveyor_station",
+        "jobs_in_zone": 2,
+        "delay_per_job_s": 15.0
+      }
+    ],
+    "schedule": [
+      {
+        "id": "T1",
+        "robot": "husky_ur5e_1",
+        "job_index": 0,
+        "planned_start_s": 0.0,
+        "planned_finish_s": 60.715
+      },
+      {
+        "id": "T2",
+        "robot": "husky_ur5e_1",
+        "job_index": 0,
+        "planned_start_s": 60.715,
+        "planned_finish_s": 90.715
+      },
+      {
+        "id": "T3",
+        "robot": "husky_ur5e_1",
+        "job_index": 0,
+        "planned_start_s": 90.715,
+        "planned_finish_s": 165.083
+      },
+      {
+        "id": "T4",
+        "robot": "husky_ur5e_1",
+        "job_index": 0,
+        "planned_start_s": 165.083,
+        "planned_finish_s": 190.083
+      },
+      {
+        "id": "T5",
+        "robot": "husky_ur5e_flat_1",
+        "job_index": 1,
+        "planned_start_s": 0.0,
+        "planned_finish_s": 26.727
+      },
+      {
+        "id": "T6",
+        "robot": "husky_ur5e_flat_1",
+        "job_index": 1,
+        "planned_start_s": 190.083,
+        "planned_finish_s": 220.083
+      },
+      {
+        "id": "T7",
+        "robot": "husky_ur5e_flat_1",
+        "job_index": 1,
+        "planned_start_s": 220.083,
+        "planned_finish_s": 240.966
+      },
+      {
+        "id": "T8",
+        "robot": "husky_ur5e_flat_1",
+        "job_index": 1,
+        "planned_start_s": 240.966,
+        "planned_finish_s": 265.966
+      }
+    ]
+  }
+}
