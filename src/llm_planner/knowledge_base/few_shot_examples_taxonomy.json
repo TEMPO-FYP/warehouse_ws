@@ -1725,6 +1725,354 @@
         },
         "subclass": "ID[ST-SR-TA]"
       }
+    },
+    {
+      "id": "tax_example_012",
+      "name": "Independent Dispatches with a Deadline on One Task (ND[ST-SR-IA])",
+      "input": {
+        "subtasks": [
+          {
+            "id": "T1",
+            "description": "Navigate to shelf A.",
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "shelf_A"
+            },
+            "dependencies": []
+          },
+          {
+            "id": "T2",
+            "description": "Pick up the box at shelf A.",
+            "required_skills": [
+              "pick"
+            ],
+            "args": {
+              "object": "box_shelf_A"
+            },
+            "dependencies": [
+              "T1"
+            ]
+          },
+          {
+            "id": "T3",
+            "description": "Navigate to origin with the box from shelf A.",
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "origin"
+            },
+            "dependencies": [
+              "T2"
+            ]
+          },
+          {
+            "id": "T4",
+            "description": "Place the box at origin.",
+            "required_skills": [
+              "place"
+            ],
+            "args": {
+              "object": "box_shelf_A",
+              "location": "origin"
+            },
+            "dependencies": [
+              "T3"
+            ]
+          },
+          {
+            "id": "T5",
+            "description": "Navigate to shelf B.",
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "shelf_B"
+            },
+            "dependencies": []
+          },
+          {
+            "id": "T6",
+            "description": "Pick up the box at shelf B.",
+            "required_skills": [
+              "pick"
+            ],
+            "args": {
+              "object": "box_shelf_B"
+            },
+            "dependencies": [
+              "T5"
+            ]
+          },
+          {
+            "id": "T7",
+            "description": "Navigate to origin with the box from shelf B.",
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "origin"
+            },
+            "dependencies": [
+              "T6"
+            ]
+          },
+          {
+            "id": "T8",
+            "description": "Place the box at origin.",
+            "required_skills": [
+              "place"
+            ],
+            "args": {
+              "object": "box_shelf_B",
+              "location": "origin"
+            },
+            "dependencies": [
+              "T7"
+            ],
+            "temporal_constraints": [
+              {
+                "type": "deadline",
+                "max_finish_s": 300
+              }
+            ]
+          }
+        ],
+        "fleet": {
+          "mobile_robot": {
+            "count": 2,
+            "payload_capacity_kg": 10.0,
+            "speed_m_s": 1.0,
+            "capabilities": [
+              "navigation",
+              "manipulation"
+            ]
+          }
+        },
+        "objects": {
+          "box_shelf_A": {
+            "weight_kg": 2.0
+          },
+          "box_shelf_B": {
+            "weight_kg": 2.0
+          }
+        }
+      },
+      "chain_of_thought": {
+        "step_1_robot_model": "Each mobile robot has a single mobile base and single manipulator, capable of executing at most one subtask at any instant -> ST.",
+        "step_2_task_model": "Max object weight (2.0 kg) <= robot payload capacity (10.0 kg). Every subtask can be executed by a single robot -> SR.",
+        "step_3_time_horizon": "Legs: 2 (box A shelf A -> origin, box B shelf B -> origin), each single-robot, so they need 2 robots. Qualified robots: 2. 2 <= 2 -> IA.",
+        "step_4_dependency": "Chains T1-T4 and T5-T8 are disjoint, with no edge between them. T8 carries a temporal_constraints entry of type 'deadline', but it refers only to T8 itself: it names no subtask of the other leg and no shared label, so it does not tie the two robots' schedules. Under IA each leg has its own robot, so the deadline only limits which robot can finish leg 2 in time (a single robot-task pair) -> ND."
+      },
+      "output_classification": {
+        "axes": {
+          "robot_model": "ST",
+          "task_model": "SR",
+          "time_horizon": "IA",
+          "dependency": "ND"
+        },
+        "subclass": "ND[ST-SR-IA]"
+      }
+    },
+    {
+      "id": "tax_example_013",
+      "name": "One Robot, Several Independent Round Trips (ND[ST-SR-TA])",
+      "input": {
+        "subtasks": [
+          {
+            "id": "T1",
+            "description": "Navigate to rack 1.",
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "rack_1"
+            },
+            "dependencies": []
+          },
+          {
+            "id": "T2",
+            "description": "Pick up the crate rack 1.",
+            "required_skills": [
+              "pick"
+            ],
+            "args": {
+              "object": "crate_rack_1"
+            },
+            "dependencies": [
+              "T1"
+            ]
+          },
+          {
+            "id": "T3",
+            "description": "Navigate to packing table with the crate rack 1.",
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "packing_table"
+            },
+            "dependencies": [
+              "T2"
+            ]
+          },
+          {
+            "id": "T4",
+            "description": "Place the crate rack 1 at packing table.",
+            "required_skills": [
+              "place"
+            ],
+            "args": {
+              "object": "crate_rack_1",
+              "location": "packing_table"
+            },
+            "dependencies": [
+              "T3"
+            ]
+          },
+          {
+            "id": "T5",
+            "description": "Navigate to rack 2.",
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "rack_2"
+            },
+            "dependencies": []
+          },
+          {
+            "id": "T6",
+            "description": "Pick up the crate rack 2.",
+            "required_skills": [
+              "pick"
+            ],
+            "args": {
+              "object": "crate_rack_2"
+            },
+            "dependencies": [
+              "T5"
+            ]
+          },
+          {
+            "id": "T7",
+            "description": "Navigate to packing table with the crate rack 2.",
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "packing_table"
+            },
+            "dependencies": [
+              "T6"
+            ]
+          },
+          {
+            "id": "T8",
+            "description": "Place the crate rack 2 at packing table.",
+            "required_skills": [
+              "place"
+            ],
+            "args": {
+              "object": "crate_rack_2",
+              "location": "packing_table"
+            },
+            "dependencies": [
+              "T7"
+            ]
+          },
+          {
+            "id": "T9",
+            "description": "Navigate to rack 3.",
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "rack_3"
+            },
+            "dependencies": []
+          },
+          {
+            "id": "T10",
+            "description": "Pick up the crate rack 3.",
+            "required_skills": [
+              "pick"
+            ],
+            "args": {
+              "object": "crate_rack_3"
+            },
+            "dependencies": [
+              "T9"
+            ]
+          },
+          {
+            "id": "T11",
+            "description": "Navigate to packing table with the crate rack 3.",
+            "required_skills": [
+              "navigate_to"
+            ],
+            "args": {
+              "location": "packing_table"
+            },
+            "dependencies": [
+              "T10"
+            ]
+          },
+          {
+            "id": "T12",
+            "description": "Place the crate rack 3 at packing table.",
+            "required_skills": [
+              "place"
+            ],
+            "args": {
+              "object": "crate_rack_3",
+              "location": "packing_table"
+            },
+            "dependencies": [
+              "T11"
+            ]
+          }
+        ],
+        "fleet": {
+          "wheeled_manipulator": {
+            "count": 1,
+            "payload_capacity_kg": 8.0,
+            "speed_m_s": 1.0,
+            "capabilities": [
+              "navigation",
+              "manipulation"
+            ]
+          }
+        },
+        "objects": {
+          "crate_rack_1": {
+            "weight_kg": 4.0
+          },
+          "crate_rack_2": {
+            "weight_kg": 4.0
+          },
+          "crate_rack_3": {
+            "weight_kg": 4.0
+          }
+        }
+      },
+      "chain_of_thought": {
+        "step_1_robot_model": "The wheeled manipulator has one base and one arm and executes one subtask at a time -> ST.",
+        "step_2_task_model": "Each crate weighs 4.0 kg <= the robot's 8.0 kg payload, so one robot can move each crate -> SR.",
+        "step_3_time_horizon": "Legs: 3 (crates from racks 1, 2 and 3 to the packing table), each single-robot, so they need 3 robots. Qualified robots: 1. 3 > 1, so the one robot must do the legs one after the other -> TA.",
+        "step_4_dependency": "No leg depends on another and there are no temporal constraints or shared-resource facts. Every leg ends at the packing table, so each later leg starts from the same place whatever the order: the cost of a later leg does not depend on the earlier legs. Doing several legs in a row is not by itself an in-schedule dependency -> ND."
+      },
+      "output_classification": {
+        "axes": {
+          "robot_model": "ST",
+          "task_model": "SR",
+          "time_horizon": "TA",
+          "dependency": "ND"
+        },
+        "subclass": "ND[ST-SR-TA]"
+      }
     }
   ]
 }

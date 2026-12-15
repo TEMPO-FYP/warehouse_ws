@@ -101,8 +101,9 @@ def test_time_horizon_must_follow_the_leg_count():
     one = {"husky_ur5e": {"count": 1, "capabilities": ["navigation", "manipulation"]},
            "husky_a200": {"count": 3, "capabilities": ["navigation"]}}
     # The ID run seen in the node: step 3 counted 2 <= 2 -> IA, but the axes said TA.
+    # It also said ID although 2 robots can do the dependent legs (step 3e -> XD).
     errs = validate_against_plan(_output("TA", "ID"), CLEAR_THEN_FILL, two)
-    assert len(errs) == 1 and "2 <= 2 -> IA" in errs[0]
+    assert len(errs) == 2 and "2 <= 2 -> IA" in errs[0] and "step 3e" in errs[1]
     assert validate_against_plan(_output("IA", "XD"), CLEAR_THEN_FILL, two) == []
     # One manipulator (navigation-only robots do not count): 2 legs > 1 -> TA.
     assert validate_against_plan(_output("TA", "ID"), CLEAR_THEN_FILL, one) == []
@@ -110,16 +111,16 @@ def test_time_horizon_must_follow_the_leg_count():
     assert len(errs) == 1 and "2 > 1 -> TA" in errs[0]
 
 
-def test_over_capacity_shared_resource_forces_ta():
-    """Two mezzanine legs but a capacity-1 ramp: TA, as the XD solver requires."""
+def test_over_capacity_shared_resource_is_xd_not_ta():
+    """Two mezzanine legs, 2 robots, a capacity-1 ramp: the robots take turns -> XD, still IA."""
     two = {"husky_ur5e": {"count": 2, "capabilities": ["navigation", "manipulation"]}}
     ramp = {"resources": [{"name": "ramp", "capacity": 1, "jobs_needing_it": 2,
                            "exceeds_capacity": True}]}
-    errs = validate_against_plan(_output("IA", "XD"), TWO_INDEPENDENT, two, ramp)
-    assert len(errs) == 1 and "['ramp']" in errs[0] and "-> TA" in errs[0]
-    assert validate_against_plan(_output("TA", "XD"), TWO_INDEPENDENT, two, ramp) == []
-    ramp["resources"][0]["exceeds_capacity"] = False
     assert validate_against_plan(_output("IA", "XD"), TWO_INDEPENDENT, two, ramp) == []
+    errs = validate_against_plan(_output("TA", "XD"), TWO_INDEPENDENT, two, ramp)
+    assert len(errs) == 1 and "2 <= 2 -> IA" in errs[0]
+    errs = validate_against_plan(_output("IA", "ND"), TWO_INDEPENDENT, two, ramp)
+    assert len(errs) == 1 and "exceeds_capacity" in errs[0]
 
 
 TWO_HUSKIES = {"husky_ur5e": {"count": 2, "capabilities": ["navigation", "manipulation"]}}
@@ -198,3 +199,16 @@ def test_nd_is_rejected_when_timing_or_a_shared_resource_couples_the_legs():
     busy["interference_zones"][0]["congested"] = False
     assert validate_against_plan(_output("IA", "ND"), TWO_INDEPENDENT, TWO_HUSKIES,
                                  busy) == []
+
+
+def test_ta_chain_over_two_robots_is_xd_not_id():
+    """3 chained legs, 2 robots: legs are spread over both robots, so the chain is XD."""
+    chain = (_leg(1, "b1", "test_pedestal_1", "conveyor_belt")
+             + _leg(5, "b2", "test_pedestal_2", "conveyor_belt", dep="T4")
+             + _leg(9, "b3", "test_pedestal_3", "conveyor_belt", dep="T8"))
+    two = {"husky_ur5e": {"count": 2, "capabilities": ["navigation", "manipulation"]}}
+    one = {"husky_ur5e": {"count": 1, "capabilities": ["navigation", "manipulation"]}}
+    errs = validate_against_plan(_output("TA", "ID"), chain, two)
+    assert len(errs) == 1 and "step 3e" in errs[0]
+    assert validate_against_plan(_output("TA", "XD"), chain, two) == []
+    assert validate_against_plan(_output("TA", "ID"), chain, one) == []

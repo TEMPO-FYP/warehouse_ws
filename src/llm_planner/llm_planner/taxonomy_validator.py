@@ -374,8 +374,36 @@ def match_jobs_to_robots(
     }
 
 
+def robots_able_per_job(
+    subtasks: List[Dict[str, Any]],
+    fleet: Dict[str, Any],
+    objects: Optional[Dict[str, Any]] = None,
+    subtask_places: Optional[Dict[str, Dict[str, Any]]] = None,
+    requirements: Optional[Dict[str, Any]] = None,
+) -> Dict[Any, List[int]]:
+    """Return {job: [robots (expanded by count) able to do it]}, as in match_jobs_to_robots."""
+    job_of = assign_jobs(subtasks)
+    needs = _job_needs(subtasks, job_of, objects, subtask_places)
+    rules: List[Dict[str, Any]] = []
+    if subtask_places:
+        rules = requirement_rules(requirements if requirements is not None
+                                  else load_environment_requirements())
+    robots = [spec for spec in (fleet or {}).values() if isinstance(spec, dict)
+              for _ in range(int(spec.get("count", 0) or 0))]
+    return {job: [r for r, spec in enumerate(robots) if _can_do(spec, need, rules)]
+            for job, need in needs.items()}
+
+
 def cross_job_temporal_constraints(subtasks: List[Dict[str, Any]]) -> List[tuple]:
-    """Return (subtask, other) pairs a temporal constraint ties across two jobs."""
+    """Return (subtask, other) pairs a temporal constraint ties across two jobs.
+
+    A constraint is judged by what it refers to, not by its type name: any field value
+    (or list item) that is the id of a subtask in another job ties the two jobs
+    (``same_time.with`` and ``within.after`` are the cases Stage 1 produces today).
+    A constraint that names no other subtask (a deadline, a priority) ties nothing here.
+    Shared labels (e.g. one exclusion group) are left to the classifier: the same label
+    on two subtasks does not always couple them (two tasks may both avoid one aisle).
+    """
     job_of = assign_jobs(subtasks)
     pairs = []
     for task in subtasks:
@@ -384,9 +412,12 @@ def cross_job_temporal_constraints(subtasks: List[Dict[str, Any]]) -> List[tuple
         for tc in tcs if isinstance(tcs, list) else []:
             if not isinstance(tc, dict):
                 continue
-            other = tc.get("with") if tc.get("type") == "same_time" else tc.get("after")
-            if isinstance(other, str) and other in job_of and job_of[other] != job_of[tid]:
-                pairs.append((tid, other))
+            for key, value in tc.items():
+                if key == "type":
+                    continue
+                for item in value if isinstance(value, list) else [value]:
+                    if isinstance(item, str) and item in job_of and job_of[item] != job_of[tid]:
+                        pairs.append((tid, item))
     return pairs
 
 
@@ -405,14 +436,17 @@ def validate_against_plan(
     - SR missions (given the fleet): IA exactly when every job (``assign_jobs``:
       legs, plus subtasks linked to no leg) can get its own robot able to do it
       (``match_jobs_to_robots``; object weights from ``objects``; capabilities
-      the job's stops need from ``subtask_places`` + ``requirements``) and
-      no shared resource is over capacity (the XD solver treats an over-capacity
-      resource as time-extended: under IA its limit covers the whole mission).
+      the job's stops need from ``subtask_places`` + ``requirements``). A shared
+      resource over capacity does not change this: the robots take turns at it,
+      which is a cross-schedule dependency (XD), not TA.
     - ND is impossible when a dependency links two different legs, a temporal
       constraint ties two jobs, or the shared-resource facts show coupling
       (``exceeds_capacity`` or ``congested``): the ND solver ignores all three.
     - Under IA every leg has its own robot, so dependencies between legs couple
       different robots: IA with ID is contradictory.
+    - The allocation uses every qualified robot, so under TA a dependency between
+      two legs that two or more robots can do also couples different robots:
+      ID is right only when a single robot can do the dependent legs.
     """
     axes = (output.get("output_classification") or {}).get("axes") or {}
     th, dep = axes.get("time_horizon"), axes.get("dependency")
@@ -420,19 +454,11 @@ def validate_against_plan(
     if fleet is not None and axes.get("task_model") == "SR":
         fit = match_jobs_to_robots(subtasks, fleet, objects, subtask_places, requirements)
         n_jobs, matched = fit["jobs"], fit["matched"]
-        over = sorted(
-            str(r.get("name", "resource"))
-            for r in (shared_resources or {}).get("resources", []) or []
-            if isinstance(r, dict) and r.get("exceeds_capacity")
-        )
         if n_jobs and fit["robots"]:
             all_fit = matched == n_jobs
-            expected = "IA" if all_fit and not over else "TA"
+            expected = "IA" if all_fit else "TA"
             if th != expected:
-                if over and all_fit:
-                    why = (f"shared resource(s) {over} have exceeds_capacity = true, so the "
-                           f"legs needing them must take turns -> TA (step 3 exception)")
-                elif all_fit:
+                if all_fit:
                     why = (f"the plan has {n_jobs} single-robot jobs (legs, plus tasks "
                            f"linked to no leg) and each can get its own qualified robot: "
                            f"{n_jobs} <= {fit['robots']} -> IA (step 3 rule)")
@@ -446,6 +472,21 @@ def validate_against_plan(
                 errors.append(
                     f"PLAN_CONTRADICTION: time_horizon '{th}' but {why}. Keep step 3's "
                     f"count and make step 4 and the axes consistent with it."
+                )
+        if dep == "ID":
+            job_of = assign_jobs(subtasks)
+            able = robots_able_per_job(subtasks, fleet, objects, subtask_places, requirements)
+            spread = [
+                (t, d) for t, d in cross_leg_dependencies(subtasks)
+                if job_of.get(t) in able and job_of.get(d) in able
+                and len(set(able[job_of[t]]) | set(able[job_of[d]])) >= 2
+            ]
+            if spread:
+                listed = ", ".join(f"{t} depends on {d}" for t, d in spread)
+                errors.append(
+                    f"PLAN_CONTRADICTION: dependency 'ID' but two or more robots can do the "
+                    f"dependent legs ({listed}). The allocation spreads the legs over all "
+                    f"qualified robots, so the dependency links two robots -> XD (step 3e)."
                 )
     cross = cross_leg_dependencies(subtasks)
     if dep == "ND" and cross:

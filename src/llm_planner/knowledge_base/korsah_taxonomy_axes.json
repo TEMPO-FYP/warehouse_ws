@@ -30,11 +30,11 @@
       "description": "Defines whether task allocation is instantaneous for immediate execution (IA) or time-extended planning over a future schedule (TA).",
       "values": {
         "IA": {
-          "definition": "Instantaneous assignment: every leg (one pick-and-place of one object) can be given its own robot or coalition in one immediate assignment event, i.e. the robots needed by all legs together <= the qualified robots. A robot is qualified for a leg when it can pick and place, can travel there (a stationary arm only for a leg with no travel) and can lift the leg's object. An assigned leg may still contain sequential subtasks or wait on precedence constraints. A shared resource whose capacity the legs exceed (exceeds_capacity = true) rules IA out: under IA a capacity limit applies to the whole mission at once.",
+          "definition": "Instantaneous assignment: every leg (one pick-and-place of one object) can be given its own robot or coalition in one immediate assignment event, i.e. the robots needed by all legs together <= the qualified robots. A robot is qualified for a leg when it can pick and place, can travel there (a stationary arm only for a leg with no travel) and can lift the leg's object. An assigned leg may still contain sequential subtasks or wait on precedence constraints. A shared resource whose capacity the legs exceed (exceeds_capacity = true) does not rule IA out: each leg keeps its own robot and the robots take turns at the resource, which is a cross-schedule dependency (XD).",
           "example": "2 pickup tasks dispatched concurrently to 2 idle mobile robots with no sequential backlog or capacity bottlenecks."
         },
         "TA": {
-          "definition": "Time-extended assignment: the robots needed by all legs together exceed the qualified robots, so some robot must do several legs in sequence over time (task backlogs, capacity bottlenecks forcing sequential trips, or multi-stop routing tours, or a shared resource such as the single-lane ramp needed by more legs than its capacity, so they must use it in turn).",
+          "definition": "Time-extended assignment: the robots needed by all legs together exceed the qualified robots, so some robot must do several legs in sequence over time (task backlogs, capacity bottlenecks forcing sequential trips, or multi-stop routing tours).",
           "example": "3 boxes need to be moved by 2 robots, requiring at least one robot to execute a subsequent trip over time."
         }
       }
@@ -83,7 +83,7 @@
       "name": "In-Schedule Dependency Single-Task Single-Robot Time-Extended Assignment",
       "complexity": "NP-hard",
       "theoretical_formulation": "Multiple Traveling Salesman Problem (m-TSP) (Bektas, 2006) / Vehicle Routing Problem (VRP) (Toth and Vigo, 2001) / Scheduling on unrelated machines to minimize weighted sum of completion times (R || sum w_j C_j) (Brucker, 2011; Bruno et al., 1974)",
-      "criteria": "A robot performs multi-stop routing tours (e.g. visiting multiple pickup locations before returning to drop-off or base), where the execution cost/time depends on the permutation/ordering of visits within that robot's individual schedule. Only under TA (|legs| > |qualified robots|): with a robot for every leg, no robot does a tour of several legs.",
+      "criteria": "A robot performs multi-stop routing tours (e.g. visiting multiple pickup locations before returning to drop-off or base), where the execution cost/time depends on the permutation/ordering of visits within that robot's individual schedule. Only under TA (|legs| > |qualified robots|): with a robot for every leg, no robot does a tour of several legs. The cost of a later leg must depend on the robot's earlier legs; independent round trips that each start and end at the same place are ND[ST-SR-TA], not ID.",
       "optimization_target": "Minimizing cumulative tour distance or travel time across multi-stop routes."
     },
     "XD[ST-SR-IA]": {

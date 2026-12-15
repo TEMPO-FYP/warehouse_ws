@@ -103,7 +103,9 @@ class TestTaxonomyKnowledgeBase(unittest.TestCase):
 
         # Clear-then-fill pair: mirrors the decomposer's literal reading of "after that"
         # (leg 2 starts after leg 1); kept out of Stage 1 so it does not steer decomposition.
-        no_stage1_counterpart = {"tax_example_010", "tax_example_011"}
+        # Deadline example: a Stage 2-only constraint type (Stage 1 emits same_time / within).
+        no_stage1_counterpart = {
+            "tax_example_010", "tax_example_011", "tax_example_012", "tax_example_013"}
 
         for ex in stage2_data["examples"]:
             if ex["id"] in no_stage1_counterpart:
@@ -148,7 +150,7 @@ class TestTaxonomyKnowledgeBase(unittest.TestCase):
 
         self.assertIn("examples", data)
         examples = data["examples"]
-        self.assertEqual(len(examples), 11, "Must contain exactly 11 benchmark exemplars")
+        self.assertEqual(len(examples), 13, "Must contain exactly 13 benchmark exemplars")
 
         covered_subclasses = set()
         for ex in examples:
