@@ -16,7 +16,7 @@
 
 import math
 import os
-from typing import List, Optional, Sequence, Tuple
+from typing import FrozenSet, List, Optional, Sequence, Tuple
 
 import numpy as np
 import yaml
@@ -78,8 +78,14 @@ class OccupancyMap:
         wx: float,
         wy: float,
         clearance_radius: float = 0.35,
+        ignore_cells: Optional[FrozenSet[Tuple[int, int]]] = None,
     ) -> bool:
-        """Return True iff every cell within clearance_radius of (wx, wy) is free."""
+        """
+        Return True iff every cell within clearance_radius of (wx, wy) is free.
+
+        Occupied cells listed in `ignore_cells` (row, col) count as free: the
+        standoff search uses this for the target object's own footprint.
+        """
         c0 = int(math.floor((wx - clearance_radius - self.origin_x) / self.resolution))
         c1 = int(math.ceil((wx + clearance_radius - self.origin_x) / self.resolution))
         r0 = int(math.floor((wy - clearance_radius - self.origin_y) / self.resolution))
@@ -94,7 +100,55 @@ class OccupancyMap:
         ys = self.origin_y + (rows + 0.5) * self.resolution
         gx, gy = np.meshgrid(xs, ys)
         mask = ((gx - wx) ** 2 + (gy - wy) ** 2) <= (clearance_radius * clearance_radius)
-        return not bool(np.any(self._occupied[r0:r1 + 1, c0:c1 + 1][mask]))
+        hits = self._occupied[r0:r1 + 1, c0:c1 + 1] & mask
+        if not ignore_cells:
+            return not bool(np.any(hits))
+        for r, c in zip(*np.nonzero(hits)):
+            if (int(r) + r0, int(c) + c0) not in ignore_cells:
+                return False
+        return True
+
+    def target_cells(
+        self,
+        tx: float,
+        ty: float,
+        max_half_extent: float = 1.0,
+    ) -> FrozenSet[Tuple[int, int]]:
+        """
+        Return the occupied cells (row, col) of the small object at (tx, ty).
+
+        These are the 8-connected occupied cells that contain (tx, ty). A robot
+        at a manipulation standoff stands closer to the object's centre than its
+        own clearance radius, so a clearance check that counts the object always
+        fails. Return an empty set (nothing ignored) when (tx, ty) is free or the
+        blob reaches more than `max_half_extent` from (tx, ty): that is a large
+        fixture or an object that touches a wall, and all of it stays an obstacle.
+        """
+        col = int(math.floor((tx - self.origin_x) / self.resolution))
+        row = int(math.floor((ty - self.origin_y) / self.resolution))
+        if not (0 <= row < self.height and 0 <= col < self.width):
+            return frozenset()
+        if not self._occupied[row, col]:
+            return frozenset()
+        reach = int(math.ceil(max_half_extent / self.resolution))
+        seen = {(row, col)}
+        stack = [(row, col)]
+        while stack:
+            r, c = stack.pop()
+            for dr in (-1, 0, 1):
+                for dc in (-1, 0, 1):
+                    nr, nc = r + dr, c + dc
+                    if (nr, nc) in seen:
+                        continue
+                    if not (0 <= nr < self.height and 0 <= nc < self.width):
+                        continue
+                    if not self._occupied[nr, nc]:
+                        continue
+                    if abs(nr - row) > reach or abs(nc - col) > reach:
+                        return frozenset()
+                    seen.add((nr, nc))
+                    stack.append((nr, nc))
+        return frozenset(seen)
 
     def has_line_of_sight(
         self,
@@ -163,13 +217,18 @@ class OccupancyMap:
             tx, ty, target_yaw, robot_x, robot_y, preferred_approach_angles
         )
         radii = self._build_radii(preferred_dist, max_standoff_dist)
+        # The target's own cells: else a 0.72 m clearance at a 0.70 m standoff
+        # always touches the pedestal and no candidate passes.
+        own = self.target_cells(tx, ty)
 
         for radius in radii:
             for theta in candidate_angles:
                 cand_x = tx + radius * math.cos(theta)
                 cand_y = ty + radius * math.sin(theta)
                 if (
-                    self.is_world_free(cand_x, cand_y, clearance_radius=clearance_radius)
+                    self.is_world_free(
+                        cand_x, cand_y, clearance_radius=clearance_radius, ignore_cells=own
+                    )
                     and self.has_line_of_sight(cand_x, cand_y, tx, ty)
                     and self._is_clear_of_zones(cand_x, cand_y, forbidden_zones)
                 ):

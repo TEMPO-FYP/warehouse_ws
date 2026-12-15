@@ -617,6 +617,16 @@ ros2 run instruction_module instruction_node
 - **Status (2026-12-13):** the full mission passes headless with accurate grasps (pre-grasp/grasp TCP error under 1 cm, attach distance about 0.04 m). The earlier T6 failure (second Husky boxed in at the belt) is fixed by the object-anchored belt pick, back-out after align pulses and moving robots clear after their last subtask. Every pedestal holds a block, so a place on a pedestal stacks. Not yet run in Gazebo: the timing (`within`, order), same-time and long-distance handoff missions; the ramp mission (pedestals 9 and 10) classifies as XD[ST-SR-TA], which has no solver yet and no runtime ramp lock.
 - With two Huskies (Nav2 + MoveIt each) Gazebo runs slowly: expect `Control loop missed its desired rate` and stale `cmd_vel` warnings; `headless:=true` helps.
 
+#### Demo Viewer (`tempo_bringup/scripts/pipeline_viewer.py`)
+One Tk window that shows each pipeline stage when its message arrives, left to right: (1) the Stage 1 DAG (top to bottom; node fill = execution state from `/mission/subtask` + `/mission/feedback`: grey pending, blue running, green done, red failed; node border = robot; cross edges red and dashed), (2) the iTax axes, subclass, the 4 reasoning steps and the shared-resource facts, (3) the solver result (ND: cost matrix with forbidden cells hatched and chosen cells outlined; XD: Gantt chart of `schedule` with cross edges and makespan; other subclasses: robot -> subtasks). It only listens to the 4 topics and imports nothing from the pipeline. The header shows `plan.reasoning[0]` because the instruction text is on no topic.
+```bash
+python3 src/tempo_bringup/scripts/pipeline_viewer.py                      # live (workspace sourced)
+python3 src/tempo_bringup/scripts/pipeline_viewer.py --replay \
+    src/tempo_bringup/test/data/xd_plan.json src/tempo_bringup/test/data/xd_assigned.json   # no ROS
+# add --screenshot out.png [--upto plan|assigned|exec] [--at SECONDS] to write a PNG and exit
+```
+`test/data/{nd,xd}_{plan,assigned}.json` are the two demo missions (ND: P4->P3 + P9->P10; XD: P9->belt->P5) as made by the real solvers with the bringup start poses and the installed nav layers. Tests: `cd src/tempo_bringup && python3 -m pytest test/test_pipeline_viewer.py`. On Wayland, capture the window with `import -window <id>` (from `xwininfo -root -tree`); a full-screen X grab fails.
+
 ### 6.4 Regenerating the 3D Scene Graph & 2D Occupancy Map
 Whenever `src/warehouse_sim/worlds/warehouse.sdf`, `tools/zone_config.json`, or `tools/model_weights.json` is modified:
 ```bash

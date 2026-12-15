@@ -1,0 +1,215 @@
+{
+  "status": "ok",
+  "itax_subclass": "ND[ST-SR-IA]",
+  "axes": {
+    "robot_model": "ST",
+    "task_model": "SR",
+    "time_horizon": "IA",
+    "dependency": "ND"
+  },
+  "taxonomy_cot": {
+    "step_1_robot_model": "Each robot does one subtask at a time: ST.",
+    "step_2_task_model": "Both blocks weigh 0.08 kg, below every payload: SR.",
+    "step_3_time_horizon": "2 legs and 2 qualified robots: 2 <= 2, so IA.",
+    "step_4_dependency": "No dependency links the legs and no shared resource is over capacity or congested: ND."
+  },
+  "fleet": {
+    "husky_ur5e_1": {
+      "robot_type": "husky_ur5e",
+      "capabilities": [
+        "navigation",
+        "manipulation",
+        "ramp_traversal"
+      ],
+      "skills": [
+        "navigate_to",
+        "pick",
+        "place"
+      ],
+      "specs": {
+        "payload_capacity_kg": 5.0,
+        "speed_m_s": 1.0
+      }
+    },
+    "husky_ur5e_flat_1": {
+      "robot_type": "husky_ur5e_flat",
+      "capabilities": [
+        "navigation",
+        "manipulation"
+      ],
+      "skills": [
+        "navigate_to",
+        "pick",
+        "place"
+      ],
+      "specs": {
+        "payload_capacity_kg": 5.0,
+        "speed_m_s": 1.0
+      }
+    }
+  },
+  "objects": {
+    "test_block_4": {
+      "weight_kg": 0.08,
+      "pose": {
+        "x": -2.34,
+        "y": 0.77,
+        "z": 0.732,
+        "roll": 0.0,
+        "pitch": 0.0,
+        "yaw": 0.56
+      },
+      "parent_location": "test_pedestal_4"
+    },
+    "test_block_9": {
+      "weight_kg": 0.08,
+      "pose": {
+        "x": -16.5,
+        "y": 16.0,
+        "z": 5.812,
+        "roll": 0.0,
+        "pitch": 0.0,
+        "yaw": 1.5708
+      },
+      "parent_location": "test_pedestal_9"
+    }
+  },
+  "shared_resources": {
+    "resources": [
+      {
+        "name": "ramp",
+        "capacity": 1,
+        "jobs_needing_it": 0,
+        "exceeds_capacity": false
+      }
+    ],
+    "interference_zones": [
+      {
+        "name": "conveyor_station",
+        "zone": "conveyor_station",
+        "jobs_in_zone": 0,
+        "congested": false
+      }
+    ],
+    "conflicts": []
+  },
+  "plan": {
+    "reasoning": [
+      "The instruction asks to move block 4 from pedestal 4 to pedestal 3 and block 9 from pedestal 9 to pedestal 10.",
+      "Each move needs travel to the block, a pick, travel to the target and a place.",
+      "The two moves do not depend on each other. Status ok."
+    ],
+    "plan_id": "sample-nd-0001",
+    "status": "ok",
+    "subtasks": [
+      {
+        "id": "T1",
+        "description": "navigate_to test_pedestal_4",
+        "required_skills": [
+          "navigate_to"
+        ],
+        "args": {
+          "location": "test_pedestal_4"
+        },
+        "dependencies": []
+      },
+      {
+        "id": "T2",
+        "description": "pick test_block_4",
+        "required_skills": [
+          "pick"
+        ],
+        "args": {
+          "object": "test_block_4"
+        },
+        "dependencies": [
+          "T1"
+        ]
+      },
+      {
+        "id": "T3",
+        "description": "navigate_to test_pedestal_3",
+        "required_skills": [
+          "navigate_to"
+        ],
+        "args": {
+          "location": "test_pedestal_3"
+        },
+        "dependencies": [
+          "T2"
+        ]
+      },
+      {
+        "id": "T4",
+        "description": "place test_block_4 test_pedestal_3",
+        "required_skills": [
+          "place"
+        ],
+        "args": {
+          "object": "test_block_4",
+          "location": "test_pedestal_3"
+        },
+        "dependencies": [
+          "T3"
+        ]
+      },
+      {
+        "id": "T5",
+        "description": "navigate_to test_pedestal_9",
+        "required_skills": [
+          "navigate_to"
+        ],
+        "args": {
+          "location": "test_pedestal_9"
+        },
+        "dependencies": []
+      },
+      {
+        "id": "T6",
+        "description": "pick test_block_9",
+        "required_skills": [
+          "pick"
+        ],
+        "args": {
+          "object": "test_block_9"
+        },
+        "dependencies": [
+          "T5"
+        ]
+      },
+      {
+        "id": "T7",
+        "description": "navigate_to test_pedestal_10",
+        "required_skills": [
+          "navigate_to"
+        ],
+        "args": {
+          "location": "test_pedestal_10"
+        },
+        "dependencies": [
+          "T6"
+        ]
+      },
+      {
+        "id": "T8",
+        "description": "place test_block_9 test_pedestal_10",
+        "required_skills": [
+          "place"
+        ],
+        "args": {
+          "object": "test_block_9",
+          "location": "test_pedestal_10"
+        },
+        "dependencies": [
+          "T7"
+        ]
+      }
+    ]
+  },
+  "errors": [],
+  "attempts": {
+    "grounding": 3,
+    "decomposition": 1,
+    "taxonomy": 1
+  }
+}
