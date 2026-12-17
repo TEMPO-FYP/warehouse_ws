@@ -1786,6 +1786,73 @@ class MobileRobotController(Node):
             f'[{task_id}] Backed out {dist:.2f} m from the fixture (undoing align pulses).'
         )
 
+    _TURN_ROOM_TARGET_MARGIN_M = 0.25   # target half-size (pedestal ~0.15 m) + slack
+    _TURN_ROOM_MAP_MARGIN_M = 0.10
+    _TURN_ROOM_MAX_REVERSE_M = 0.60
+    _TURN_ROOM_STEP_M = 0.05
+
+    def _back_off_for_turn(self, robot: str, task_id: str, tx: float, ty: float) -> None:
+        """
+        Reverse straight back from a small target until a turn in place is safe.
+
+        At a pick/place standoff (about 0.70-0.80 m) the footprint corner radius
+        (`robot_clearance_radius`, 0.72 m for the Husky) reaches the target itself,
+        so the first turn of the next navigate_to sweeps a corner over the pedestal
+        (or, near a wall, into the wall). Nav2 then finds every motion in collision
+        (MPPI, spin and backup fail). Only for targets with their own small blob in
+        the map (pedestals); large fixtures such as the belt keep their own logic.
+        """
+        prof = self._profiles[robot]
+        if self._occ_map is None or not prof.supports_navigation:
+            return
+        own = self._occ_map.target_cells(tx, ty)
+        pose = self._get_robot_pose(robot)
+        if not own or pose is None:
+            return
+        rx, ry = pose[0], pose[1]
+        yaw = quaternion_to_yaw(*pose[3])
+        need_target = prof.robot_clearance_radius + self._TURN_ROOM_TARGET_MARGIN_M
+        turn_radius = prof.robot_clearance_radius + self._TURN_ROOM_MAP_MARGIN_M
+
+        def turn_safe(px: float, py: float) -> bool:
+            return (
+                math.hypot(px - tx, py - ty) >= need_target
+                and self._occ_map.is_world_free(px, py, turn_radius)
+            )
+
+        if turn_safe(rx, ry):
+            return
+        dist = None
+        n_steps = int(round(self._TURN_ROOM_MAX_REVERSE_M / self._TURN_ROOM_STEP_M))
+        for k in range(1, n_steps + 1):
+            d = k * self._TURN_ROOM_STEP_M
+            px, py = rx - d * math.cos(yaw), ry - d * math.sin(yaw)
+            # The path behind must stay clear of everything but the target itself.
+            if not self._occ_map.is_world_free(
+                    px, py, prof.robot_clearance_radius, ignore_cells=own):
+                break
+            if turn_safe(px, py):
+                dist = d
+                break
+        if dist is None:
+            self.get_logger().warn(
+                f'[{task_id}] No room to back off from ({tx:.2f}, {ty:.2f}) within '
+                f'{self._TURN_ROOM_MAX_REVERSE_M:.2f} m; the next turn may touch it.'
+            )
+            return
+        v = self._BACK_OUT_SPEED_M_S
+        if self._pulse_hits_robot(robot, -v, 0.0, dist / v):
+            self.get_logger().warn(
+                f'[{task_id}] Not backing off {dist:.2f} m: it would drive into another robot.'
+            )
+            return
+        self._drive_pulse(robot, -v, 0.0, dist / v)
+        self._publish_cmd_vel(robot)
+        self.get_logger().info(
+            f'[{task_id}] Backed off {dist:.2f} m from ({tx:.2f}, {ty:.2f}) '
+            'so the robot can turn in place.'
+        )
+
     def _to_robot_base(
         self, robot: str, wx: float, wy: float, wz: float
     ) -> Optional[Tuple[float, float, float]]:
@@ -2724,6 +2791,7 @@ class MobileRobotController(Node):
                 self._scene_managers[robot].remove_objects(fixture_scene_ids)
 
         self._back_out_after_pulses(robot, task_id)
+        self._back_off_for_turn(robot, task_id, wx, wy)
         self._publish_feedback(
             plan_id, task_id, robot, status='success', stage='complete',
             detail=f"Picked '{object_name}'.",
@@ -2961,6 +3029,8 @@ class MobileRobotController(Node):
                     return
 
         self._back_out_after_pulses(robot, task_id)
+        if not large_fixture and not is_cargo_target:
+            self._back_off_for_turn(robot, task_id, pose[0], pose[1])
         self._publish_feedback(
             plan_id, task_id, robot, status='success', stage='complete',
             detail=f"Placed '{object_name}' at '{location}'.",
