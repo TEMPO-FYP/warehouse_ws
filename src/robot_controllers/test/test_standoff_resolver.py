@@ -20,6 +20,7 @@ from pathlib import Path
 
 from ament_index_python.packages import get_package_share_directory
 import numpy as np
+import pytest
 from robot_controllers.geometry_utils import (
     transform_base_to_world,
     transform_world_to_base,
@@ -310,3 +311,96 @@ def test_husky_open_pedestals_keep_the_direct_approach():
             ang = math.atan2(ry - ty, rx - tx)
             assert math.hypot(gx - (tx + HUSKY_STANDOFF * math.cos(ang)),
                               gy - (ty + HUSKY_STANDOFF * math.sin(ang))) < 1e-6
+
+
+HUSKY_TURN_MARGIN = 0.35   # MobileRobotController._TURN_SAFE_MARGIN_M
+NAV2_XY_GOAL_TOLERANCE = 0.25
+
+
+def test_husky_pedestal_9_goal_leaves_room_to_turn():
+    """
+    Pedestal 9: the robot must be able to turn in place wherever Nav2 stops.
+
+    Run of 2026-12-17: the goal cleared the mezzanine edge by 0.13 m, Nav2 stopped
+    0.17 m closer to the edge, and the first turn of the next navigate_to put a
+    footprint corner in a lethal wall cell (MPPI, spin and backup all failed).
+    """
+    occ = _get_warehouse_map()
+    tx, ty = -16.5, 16.0
+    own = occ.target_cells(tx, ty)
+    for rx, ry in HUSKY_STARTS + [(-14.2, 2.5)]:
+        res = occ.find_standoff_pose_checked(
+            tx, ty, 0.0, rx, ry, HUSKY_STANDOFF, HUSKY_CLEARANCE,
+            max_standoff_dist=HUSKY_MAX_REACH, turn_margin=HUSKY_TURN_MARGIN,
+        )
+        assert res is not None
+        gx, gy, gyaw = res
+        assert math.hypot(gx - tx, gy - ty) == pytest.approx(HUSKY_STANDOFF)
+        assert not _footprint_hits_obstacle(occ, gx, gy, gyaw, own)
+        # Every corner of the turning footprint, anywhere in the goal tolerance, is free.
+        assert occ.is_world_free(
+            gx, gy, HUSKY_CLEARANCE + NAV2_XY_GOAL_TOLERANCE, ignore_cells=own)
+
+
+def test_turn_margin_keeps_open_pedestal_goals():
+    """Pedestals away from walls get the same goal with and without the margin."""
+    occ = _get_warehouse_map()
+    pedestals = [(-15.3, 0.87), (-27.23, 0.06), (-2.34, 0.77), (-12.0, -3.0),
+                 (5.01, 4.73), (3.98, 22.94), (-11.0, 22.0), (0.48, 20.14), (-24.0, 20.0)]
+    for tx, ty in pedestals:
+        for rx, ry in HUSKY_STARTS + [(-14.2, 2.5)]:
+            args = (tx, ty, 0.0, rx, ry, HUSKY_STANDOFF, HUSKY_CLEARANCE)
+            plain = occ.find_standoff_pose_checked(*args, max_standoff_dist=HUSKY_MAX_REACH)
+            safe = occ.find_standoff_pose_checked(
+                *args, max_standoff_dist=HUSKY_MAX_REACH, turn_margin=HUSKY_TURN_MARGIN)
+            assert safe == plain
+
+
+def test_turn_margin_ignored_for_large_fixtures():
+    """The conveyor belt has no own cells, so its goals do not change."""
+    occ = _get_warehouse_map()
+    assert occ.target_cells(-4.5, 11.0) == frozenset()
+    kwargs = {'tx': -2.90, 'ty': 11.00, 'target_yaw': 0.0, 'robot_x': 0.37,
+              'robot_y': 19.22, 'preferred_dist': 0.82, 'clearance_radius': 0.36,
+              'max_standoff_dist': 1.02, 'forbidden_zones': [(-4.29, 10.13, 1.13)]}
+    assert (occ.find_standoff_pose_checked(**kwargs, turn_margin=HUSKY_TURN_MARGIN)
+            == occ.find_standoff_pose_checked(**kwargs))
+    for side in (-math.pi / 2, math.pi / 2):
+        kw = {'tx': -4.5, 'ty': 11.0, 'target_yaw': 0.0, 'robot_x': -4.5,
+              'robot_y': 11.0 + 3.0 * math.sin(side), 'preferred_dist': 1.20,
+              'clearance_radius': HUSKY_CLEARANCE, 'max_standoff_dist': 1.50,
+              'preferred_approach_angles': [side]}
+        assert (occ.find_standoff_pose_checked(**kw, turn_margin=HUSKY_TURN_MARGIN)
+                == occ.find_standoff_pose_checked(**kw))
+
+
+def test_turn_margin_moves_goal_away_from_a_wall(tmp_path: Path):
+    """Synthetic: the direct goal is 0.95 m from a wall; the margin picks another side."""
+    mask = np.zeros((80, 80), dtype=bool)
+    mask[39:42, 39:42] = True          # 0.3 m pedestal at (4.05, 4.05)
+    mask[:, 50] = True                 # wall at x = 5.0
+    occ = _make_synthetic_map(tmp_path, mask)
+    tx, ty = 4.05, 4.05
+    own = occ.target_cells(tx, ty)
+    # Robot to the south: the direct goal (4.05, 3.35) clears 0.72 m but not 1.07 m.
+    args = (tx, ty, 0.0, 4.05, 0.5, 0.70, 0.72)
+    plain = occ.find_standoff_pose_checked(*args, max_standoff_dist=0.93)
+    safe = occ.find_standoff_pose_checked(*args, max_standoff_dist=0.93, turn_margin=0.35)
+    assert plain is not None and safe is not None
+    assert not occ.is_world_free(plain[0], plain[1], 1.07, ignore_cells=own)
+    assert occ.is_world_free(safe[0], safe[1], 1.07, ignore_cells=own)
+    assert safe[0] < plain[0]          # moved away from the wall
+
+
+def test_turn_margin_falls_back_when_no_turn_safe_goal(tmp_path: Path):
+    """In a narrow corridor no goal has the margin: the plain search result is kept."""
+    mask = np.zeros((80, 80), dtype=bool)
+    mask[39:42, 39:42] = True          # pedestal at (4.05, 4.05)
+    mask[:, 29] = True                 # walls at x = 2.9 and x = 5.2
+    mask[:, 52] = True
+    occ = _make_synthetic_map(tmp_path, mask)
+    args = (4.05, 4.05, 0.0, 4.05, 0.5, 0.70, 0.36)
+    plain = occ.find_standoff_pose_checked(*args, max_standoff_dist=0.93)
+    assert plain is not None
+    assert occ.find_standoff_pose_checked(
+        *args, max_standoff_dist=0.93, turn_margin=0.35) == plain

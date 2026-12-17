@@ -447,6 +447,9 @@ class MobileRobotController(Node):
     _NAV_PROGRESS_MIN_M = 0.3
     _ALIGN_GOAL_ATTEMPTS = 3
     _BLOCKED_GOAL_RADIUS_M = 0.6
+    # Extra clearance for goals at small targets (pedestals): Nav2 goal tolerance
+    # (0.25 m) + 0.10 m, so the robot can turn in place wherever it stops.
+    _TURN_SAFE_MARGIN_M = 0.35
 
     def _is_large_fixture(self, entity_name: str) -> bool:
         if any(
@@ -970,6 +973,7 @@ class MobileRobotController(Node):
                     prof.robot_clearance_radius, max_standoff_dist=max_standoff_dist,
                     preferred_approach_angles=preferred_approach_angles,
                     forbidden_zones=forbidden,
+                    turn_margin=self._TURN_SAFE_MARGIN_M,
                 )
                 if best is None and len(anchors) > 1:
                     valid: List[Tuple[float, Tuple[float, float, float]]] = []
@@ -982,6 +986,7 @@ class MobileRobotController(Node):
                             max_standoff_dist=max_standoff_dist,
                             preferred_approach_angles=preferred_approach_angles,
                             forbidden_zones=forbidden,
+                            turn_margin=self._TURN_SAFE_MARGIN_M,
                         )
                         if cand is not None:
                             valid.append((math.hypot(cand[0] - ref_x, cand[1] - ref_y), cand))
