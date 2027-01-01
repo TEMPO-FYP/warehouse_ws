@@ -17,7 +17,6 @@ def _launch_setup(context, urdf_xacro_path: str):
     raw_prefix = LaunchConfiguration('prefix').perform(context).strip()
     prefix = raw_prefix if raw_prefix else f'{ns}_'
     use_sim_time = LaunchConfiguration('use_sim_time').perform(context).strip().lower() == 'true'
-    enable_video_cam = LaunchConfiguration('enable_video_cam').perform(context).strip()
 
     moveit_config = (
         MoveItConfigsBuilder('b1z1', package_name='b1z1_moveit_config')
@@ -26,7 +25,6 @@ def _launch_setup(context, urdf_xacro_path: str):
             mappings={
                 'namespace': ns,
                 'prefix': prefix,
-                'enable_video_cam': enable_video_cam,
             },
         )
         .robot_description_semantic(
@@ -83,11 +81,6 @@ def generate_launch_description():
             'use_sim_time',
             default_value='true',
             description='Use simulation clock',
-        ),
-        DeclareLaunchArgument(
-            'enable_video_cam',
-            default_value='false',
-            description='Include optional third-person follow camera link in MoveIt robot_description',
         ),
         OpaqueFunction(function=_launch_setup, args=[urdf_xacro_path]),
     ])

@@ -35,11 +35,7 @@ def _launch_gz_sim(context, pkg_warehouse_sim, pkg_ros_gz_sim):
     record = LaunchConfiguration('record').perform(context).strip().lower()
     record_path = LaunchConfiguration('record_path').perform(context).strip()
     record_period = LaunchConfiguration('record_period').perform(context).strip()
-    save_video = LaunchConfiguration('save_video').perform(context).strip().lower()
-    video_path = LaunchConfiguration('video_path').perform(context).strip()
     args_parts = [gz_flags]
-    if headless == 'true' and (save_video == 'true' or video_path):
-        args_parts.append('--headless-rendering')
     if record_path:
         args_parts.append(f'--record-path "{record_path}" --log-overwrite')
     elif record == 'true':
@@ -56,32 +52,6 @@ def _launch_gz_sim(context, pkg_warehouse_sim, pkg_ros_gz_sim):
             launch_arguments={
                 'gz_args': ' '.join(args_parts)
             }.items(),
-        )
-    ]
-
-
-def _launch_video_recorder(context):
-    """Launch gz_video_recorder when save_video or video_path is enabled."""
-    save_video = LaunchConfiguration('save_video').perform(context).strip().lower()
-    video_path = LaunchConfiguration('video_path').perform(context).strip()
-    if save_video != 'true' and not video_path:
-        return []
-
-    use_sim_time = LaunchConfiguration('use_sim_time').perform(context).strip().lower() == 'true'
-    video_topic = LaunchConfiguration('video_topic').perform(context).strip() or '/b1z1/video_camera'
-    video_fps = float(LaunchConfiguration('video_fps').perform(context))
-    return [
-        Node(
-            package='warehouse_sim',
-            executable='gz_video_recorder',
-            name='video_recorder',
-            output='screen',
-            parameters=[{
-                'topic': video_topic,
-                'output_path': video_path,
-                'fps': video_fps,
-                'use_sim_time': use_sim_time,
-            }],
         )
     ]
 
@@ -166,27 +136,6 @@ def generate_launch_description():
         default_value='0.033',
         description='Seconds between recorded states (--record-period, 0 records every step)',
     )
-    save_video_arg = DeclareLaunchArgument(
-        'save_video',
-        default_value='false',
-        choices=['true', 'false'],
-        description='Render follow camera and save an MP4 video directly to src/recordings/',
-    )
-    video_path_arg = DeclareLaunchArgument(
-        'video_path',
-        default_value='',
-        description='Output MP4 path (relative paths save under src/recordings/)',
-    )
-    video_topic_arg = DeclareLaunchArgument(
-        'video_topic',
-        default_value='/b1z1/video_camera',
-        description='Gazebo camera topic recorded by gz_video_recorder',
-    )
-    video_fps_arg = DeclareLaunchArgument(
-        'video_fps',
-        default_value='15.0',
-        description='Output MP4 frame rate for gz_video_recorder',
-    )
     use_static_map_arg = DeclareLaunchArgument(
         'use_static_map',
         default_value='auto',
@@ -245,7 +194,6 @@ def generate_launch_description():
     )
 
     map_server_action = OpaqueFunction(function=_launch_map_server)
-    video_recorder_action = OpaqueFunction(function=_launch_video_recorder)
 
     return LaunchDescription([
         world_arg,
@@ -255,10 +203,6 @@ def generate_launch_description():
         record_arg,
         record_path_arg,
         record_period_arg,
-        save_video_arg,
-        video_path_arg,
-        video_topic_arg,
-        video_fps_arg,
         use_static_map_arg,
         map_yaml_arg,
         gz_resource_path,
@@ -266,5 +210,4 @@ def generate_launch_description():
         clock_bridge,
         pose_bridge,
         map_server_action,
-        video_recorder_action,
     ])
