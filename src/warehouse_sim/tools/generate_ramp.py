@@ -36,7 +36,7 @@ mezzanine), so a single 2D occupancy map can describe all of them.
 Outputs:
   * models/mezzanine_ramp/{model.config, model.sdf}
   * maps/warehouse_map_layers.yaml  (read by generate_warehouse_map.py,
-    scan_ground_filter, robot_controllers and solver_node)
+    robot_controllers and solver_node)
 
 Usage:
   python3 tools/generate_ramp.py

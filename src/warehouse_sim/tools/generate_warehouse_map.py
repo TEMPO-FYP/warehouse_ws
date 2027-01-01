@@ -525,14 +525,17 @@ def build_layered_grid(
     resolution: float = 0.05,
 ) -> Tuple[np.ndarray, int]:
     """
-    Compose one 2D grid describing every drivable level.
+    Compose one 2D grid describing every drivable level, with the levels kept apart.
 
     Nav2 plans on a single top-view grid, so each (x, y) cell must describe the one
     surface a robot can be on there. Outside every raised level's footprint the
     ground-floor height band is used. Inside a footprint the band above *that*
     level's floor is used instead (so e.g. the offices under the mezzanine vanish),
-    and the footprint is fenced with a lethal perimeter except at its portals, so
-    the only connection between levels is the ramp leading to a portal.
+    and the footprint is fenced with a closed lethal perimeter.
+
+    Each ramp (incline strip and landing) is lethal too, so Nav2 never plans between
+    levels or onto a ramp. robot_controllers crosses a ramp with a fixed motion from
+    its ``foot_point`` to its ``top_point`` (robot_controllers/ramp_transit.py).
     """
     levels = layers.get('levels', {}) or {}
     ground_z = float((levels.get('ground') or {}).get('z', 0.0))
@@ -551,12 +554,16 @@ def build_layered_grid(
         if name == 'ground' or not level.get('footprint'):
             continue
         level_grid, _ = band_grid(float(level['z']))
-        portals = level.get('portals', []) or []
         shape = (int(grid.shape[0]), int(grid.shape[1]))
         for rect in level['footprint']:
             inside = _rect_mask(shape, rect, x_min, y_min, resolution)
             grid = np.where(inside, level_grid, grid)
-            grid |= _perimeter_mask(shape, rect, portals, x_min, y_min, resolution)
+            grid |= _perimeter_mask(shape, rect, [], x_min, y_min, resolution)
+    shape = (int(grid.shape[0]), int(grid.shape[1]))
+    for ramp in (layers.get('ramps') or {}).values():
+        incline = [ramp['x_min'], ramp['x_max'], ramp['y_foot'], ramp['y_top']]
+        for rect in (incline, ramp['landing']):
+            grid |= _rect_mask(shape, rect, x_min, y_min, resolution)
     return grid, count
 
 

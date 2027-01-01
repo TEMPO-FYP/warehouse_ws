@@ -30,6 +30,7 @@ from gz.msgs10.empty_pb2 import Empty as GzEmpty  # type: ignore[import-not-foun
 from gz.msgs10.stringmsg_pb2 import StringMsg as GzStringMsg  # type: ignore[import-not-found]
 from gz.transport13 import Node as GzNode  # type: ignore[import-not-found]
 from nav2_msgs.action import NavigateToPose
+from nav2_msgs.srv import ClearEntireCostmap
 import rclpy
 from rclpy.action import ActionClient
 from rclpy.callback_groups import ReentrantCallbackGroup
@@ -49,6 +50,22 @@ from robot_controllers.geometry_utils import (
 from robot_controllers.map_standoff import OccupancyMap
 from robot_controllers.moveit_client import MoveItRobotClient
 from robot_controllers.planning_scene_manager import PlanningSceneManager
+from robot_controllers.ramp_transit import (
+    ACCEL_MPS2,
+    BLOCKED_WAIT_S,
+    heading,
+    MAX_CROSS_TRACK_M,
+    merge_collinear,
+    needs_turn,
+    plan_transit,
+    RAMP_WAIT_TIMEOUT_S,
+    RampGate,
+    robot_in_way,
+    segment_command,
+    segment_timeout_s,
+    Transit,
+    turn_command,
+)
 from robot_controllers.sdf_scene_loader import (
     build_world_collision_objects,
     parse_world_sdf_includes,
@@ -63,6 +80,11 @@ import yaml
 
 
 PoseEntry = Tuple[float, float, float, Tuple[float, float, float, float]]
+Point2 = Tuple[float, float]
+
+
+class _RampAbort(Exception):
+    """Raised inside a ramp control step to stop the ramp motion."""
 
 
 def _is_in_cargo_bumper_cone(
@@ -306,6 +328,10 @@ class MobileRobotController(Node):
         self._feedback_pub = self.create_publisher(String, '/mission/feedback', 10)
 
         self._nav_clients: Dict[str, ActionClient] = {}
+        self._clear_costmap_clients: Dict[str, List[Any]] = {}
+        # One controller node drives every robot, so an in-process lock keeps the ramp
+        # to one robot at a time (see ramp_transit.RampGate).
+        self._ramp_gate = RampGate()
         self._moveit_clients: Dict[str, MoveItRobotClient] = {}
         self._scene_managers: Dict[str, PlanningSceneManager] = {}
         self._cmd_vel_pubs: Dict[str, Any] = {}
@@ -348,6 +374,14 @@ class MobileRobotController(Node):
                 )
                 vel_msg_type = TwistStamped if prof.cmd_vel_stamped else Twist
                 self._cmd_vel_pubs[inst] = self.create_publisher(vel_msg_type, cmd_topic, 10)
+                self._clear_costmap_clients[inst] = [
+                    self.create_client(
+                        ClearEntireCostmap,
+                        f'{ns_prefix}/{costmap}/clear_entirely_{costmap}',
+                        callback_group=self._cb_group,
+                    )
+                    for costmap in ('local_costmap', 'global_costmap')
+                ]
             if prof.supports_manipulation:
                 self._moveit_clients[inst] = MoveItRobotClient(
                     self,
@@ -1175,7 +1209,7 @@ class MobileRobotController(Node):
                 status='in_progress', stage='navigating', detail=f"Navigating to '{location}'.",
             )
 
-            ok, err = self._send_nav_goal(robot, gx, gy, gyaw, task_id)
+            ok, err = self._navigate(robot, gx, gy, gyaw, task_id)
             if not ok:
                 self._publish_feedback(
                     plan_id, task_id, robot, status='failed', stage='navigate_to', detail=err
@@ -1189,6 +1223,207 @@ class MobileRobotController(Node):
         finally:
             with self._nav_goal_lock:
                 self._active_nav_goals.pop(robot, None)
+
+    # ------------------------------------------------------------------ ramp transit
+    _RAMP_CONTROL_PERIOD_S = 0.05
+    _RAMP_POSE_LOST_S = 2.0
+
+    def _navigate(
+        self,
+        robot: str,
+        gx: float,
+        gy: float,
+        gyaw: float,
+        task_id: str,
+        progress_timeout_sec: Optional[float] = None,
+    ) -> Tuple[bool, str]:
+        """
+        Drive to a goal that may be on another level.
+
+        Nav2 only plans on one level (the map marks ramps lethal). For a goal on another
+        level: take the ramp lock, Nav2 to the ramp entry point, follow the ramp path
+        with cmd_vel (``_run_ramp_motion``), clear the costmaps, release the lock, then
+        Nav2 to the goal.
+        """
+        # Pass the progress window only when set: a same-level trip is then the exact
+        # call it was before ramp transits existed.
+        nav_kwargs: Dict[str, Any] = (
+            {} if progress_timeout_sec is None else {'progress_timeout_sec': progress_timeout_sec}
+        )
+        transit: Optional[Transit] = None
+        if self._nav_layers is not None:
+            pose = self._get_robot_pose(robot)
+            if pose is not None:
+                try:
+                    transit = plan_transit(self._nav_layers, (pose[0], pose[1]), (gx, gy))
+                except ValueError as exc:
+                    return False, f'Cannot plan the trip for {task_id}: {exc}'
+        if transit is None:
+            return self._send_nav_goal(robot, gx, gy, gyaw, task_id, **nav_kwargs)
+
+        log = self.get_logger()
+        ramp = transit.ramp_name
+        holder = self._ramp_gate.holder(ramp)
+        if holder not in (None, robot):
+            log.info(f'[ramp] {robot} waiting for {holder} to leave {ramp} ({task_id})')
+        ok, err = self._ramp_gate.acquire(robot, ramp, RAMP_WAIT_TIMEOUT_S)
+        if not ok:
+            return False, f'{robot} cannot use the ramp: {err}'
+        try:
+            ex, ey, eyaw = transit.entry_pose
+            ok, err = self._send_nav_goal(
+                robot, ex, ey, eyaw, f'{task_id}_ramp_entry', **nav_kwargs
+            )
+            if not ok:
+                return False, f'Could not reach the {ramp} entry point: {err}'
+            log.info(f'[ramp] {robot} entering {ramp} {transit.direction} ({task_id})')
+            ok, err = self._run_ramp_motion(robot, transit)
+            if not ok:
+                self._ramp_gate.mark_blocked(robot, ramp, err)
+                log.error(f'[ramp] {robot} aborted on {ramp}: {err}. '
+                          'The ramp is closed for the rest of this run.')
+                return False, f'Ramp motion failed on {ramp}: {err}'
+            log.info(f'[ramp] {robot} exited {ramp} ({task_id})')
+            self._clear_costmaps(robot)
+        finally:
+            self._ramp_gate.release(robot, ramp)  # no-op once marked blocked
+        return self._send_nav_goal(robot, gx, gy, gyaw, task_id, **nav_kwargs)
+
+    def _other_robot_positions(self, robot: str) -> List[Tuple[float, float, float]]:
+        """Positions of every other robot whose pose is known."""
+        out: List[Tuple[float, float, float]] = []
+        for other in self._profiles:
+            if other == robot:
+                continue
+            pose = self._get_robot_pose(other)
+            if pose is not None:
+                out.append((pose[0], pose[1], pose[2]))
+        return out
+
+    def _ramp_control_loop(
+        self, robot: str, step: Callable[[PoseEntry], Tuple[float, float, bool]],
+        turning: bool, timeout_s: float, label: str,
+    ) -> Tuple[bool, str]:
+        """
+        Run ``step(pose) -> (vx, wz, done)`` at a fixed rate until done.
+
+        Pauses (robot stopped, clock held) while another robot is in the way, for at
+        most ``BLOCKED_WAIT_S``. ``timeout_s`` counts sim time spent moving.
+        """
+        log = self.get_logger()
+        last_ns = self.get_clock().now().nanoseconds
+        moving_s = 0.0
+        paused_s = 0.0
+        pose_lost_s = 0.0
+        paused = False
+        try:
+            while True:
+                time.sleep(self._RAMP_CONTROL_PERIOD_S)
+                now_ns = self.get_clock().now().nanoseconds
+                dt = (now_ns - last_ns) * 1e-9 if last_ns > 0 else self._RAMP_CONTROL_PERIOD_S
+                last_ns = now_ns
+                pose = self._get_robot_pose(robot)
+                if pose is None:
+                    self._publish_cmd_vel(robot)
+                    pose_lost_s += self._RAMP_CONTROL_PERIOD_S
+                    if pose_lost_s >= self._RAMP_POSE_LOST_S:
+                        return False, f'lost the robot pose during {label}'
+                    continue
+                pose_lost_s = 0.0
+                yaw = quaternion_to_yaw(*pose[3])
+                if robot_in_way((pose[0], pose[1], pose[2]), yaw,
+                                self._other_robot_positions(robot), turning):
+                    self._publish_cmd_vel(robot)
+                    if not paused:
+                        log.warn(f'[ramp] {robot} paused: another robot is in the way '
+                                 f'({label})')
+                        paused = True
+                    paused_s += dt
+                    if paused_s >= BLOCKED_WAIT_S:
+                        return False, (f'another robot stayed in the way for '
+                                       f'{BLOCKED_WAIT_S:.0f}s during {label}')
+                    continue
+                if paused:
+                    log.info(f'[ramp] {robot} resumed ({label})')
+                    paused = False
+                vx, wz, done = step(pose)
+                if done:
+                    return True, ''
+                moving_s += dt
+                if moving_s >= timeout_s:
+                    return False, f'{label} took longer than {timeout_s:.0f}s'
+                self._publish_cmd_vel(robot, vx=vx, wz=wz)
+        finally:
+            self._publish_cmd_vel(robot)
+
+    def _run_ramp_motion(self, robot: str, transit: Transit) -> Tuple[bool, str]:
+        """
+        Follow the ramp path, one straight stretch at a time.
+
+        Before each stretch, turn in place only if the heading is more than
+        SKIP_TURN_RAD off; then drive the stretch with pure pursuit.
+        """
+        path = merge_collinear(transit.path)
+        worst_cross = 0.0
+        for i in range(len(path) - 1):
+            a, b = path[i], path[i + 1]
+            target = heading(a, b)
+            pose = self._get_robot_pose(robot)
+            if pose is None or needs_turn(quaternion_to_yaw(*pose[3]), target):
+
+                def turn_step(pose: PoseEntry, target: float = target
+                              ) -> Tuple[float, float, bool]:
+                    wz, done = turn_command(quaternion_to_yaw(*pose[3]), target)
+                    return 0.0, wz, done
+
+                ok, err = self._ramp_control_loop(
+                    robot, turn_step, turning=True, timeout_s=30.0, label=f'turn {i + 1}'
+                )
+                if not ok:
+                    return False, err
+
+            cross_err: List[float] = []
+            last_vx = [0.0]
+            max_dv = ACCEL_MPS2 * self._RAMP_CONTROL_PERIOD_S
+
+            def drive_step(pose: PoseEntry, a: Point2 = a, b: Point2 = b,
+                           cross_err: List[float] = cross_err,
+                           last_vx: List[float] = last_vx) -> Tuple[float, float, bool]:
+                vx, wz, _, cross, done = segment_command(
+                    (pose[0], pose[1]), quaternion_to_yaw(*pose[3]), a, b
+                )
+                cross_err.append(abs(cross))
+                if abs(cross) > MAX_CROSS_TRACK_M:
+                    raise _RampAbort(f'{abs(cross):.2f} m off the ramp path on segment {i + 1}')
+                vx = min(vx, last_vx[0] + max_dv)     # smooth start, no jerk
+                last_vx[0] = vx
+                return vx, wz, done
+
+            try:
+                ok, err = self._ramp_control_loop(
+                    robot, drive_step, turning=False, timeout_s=segment_timeout_s(a, b),
+                    label=f'segment {i + 1}',
+                )
+            except _RampAbort as exc:
+                return False, str(exc)
+            if not ok:
+                return False, err
+            worst_cross = max([worst_cross, *cross_err])
+        self.get_logger().info(
+            f'[ramp] {robot} {transit.direction} {transit.ramp_name}: '
+            f'largest cross-track error {worst_cross:.3f} m'
+        )
+        return True, ''
+
+    def _clear_costmaps(self, robot: str) -> None:
+        """Clear both Nav2 costmaps: the tilted lidar on the ramp marks the floor as obstacles."""
+        for client in self._clear_costmap_clients.get(robot, []):
+            if not client.wait_for_service(timeout_sec=2.0):
+                self.get_logger().warn(f'[ramp] {robot}: {client.srv_name} not available')
+                continue
+            future = client.call_async(ClearEntireCostmap.Request())
+            if not self._wait_future(future, timeout_sec=5.0):
+                self.get_logger().warn(f'[ramp] {robot}: {client.srv_name} timed out')
 
     _YIELD_WAIT_S = 90.0
 
@@ -1207,7 +1442,7 @@ class MobileRobotController(Node):
         with self._nav_goal_lock:
             self._active_nav_goals[robot] = (x, y)
         try:
-            return self._send_nav_goal(
+            return self._navigate(
                 robot, x, y, yaw, f'{robot}_{label}',
                 progress_timeout_sec=self._NAV_PROGRESS_WINDOW_S,
             )

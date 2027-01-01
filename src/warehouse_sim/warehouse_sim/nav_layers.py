@@ -202,62 +202,6 @@ class NavLayers:
         return self.level_z(self.level_for_point(x, y, z))
 
 
-def ground_hit_mask(
-    points_xyz: np.ndarray,
-    layers: NavLayers,
-    tolerance: float = 0.15,
-) -> np.ndarray:
-    """
-    Return True for points lying on a drivable surface (floor, ramp or mezzanine).
-
-    A planar lidar on a robot that is pitched (climbing the ramp) or that faces an
-    incline hits the drivable surface itself; those returns are not obstacles.
-
-    :param points_xyz: ``(N, 3)`` points in the map frame.
-    """
-    pts = np.asarray(points_xyz, dtype=np.float64).reshape(-1, 3)
-    surface = np.asarray(layers.surface_z(pts[:, 0], pts[:, 1]))
-    return np.abs(pts[:, 2] - surface) < tolerance
-
-
-def quat_to_matrix(x: float, y: float, z: float, w: float) -> np.ndarray:
-    """Return the 3x3 rotation matrix of a unit quaternion."""
-    return np.array([
-        [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
-        [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
-        [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
-    ])
-
-
-def filter_ranges(
-    ranges: np.ndarray,
-    angle_min: float,
-    angle_increment: float,
-    rotation: np.ndarray,
-    translation: np.ndarray,
-    layers: NavLayers,
-    tolerance: float,
-) -> np.ndarray:
-    """
-    Return a copy of ``ranges`` with drivable-surface hits set to ``+inf``.
-
-    :param rotation: 3x3 rotation, laser frame -> map frame.
-    :param translation: laser origin in the map frame.
-    """
-    out = np.array(ranges, dtype=np.float32, copy=True)
-    valid = np.isfinite(out)
-    if not np.any(valid):
-        return out
-    angles = angle_min + angle_increment * np.arange(out.size)
-    r = out[valid].astype(np.float64)
-    local = np.stack([r * np.cos(angles[valid]), r * np.sin(angles[valid]), np.zeros_like(r)])
-    world = (rotation @ local).T + translation
-    hits = ground_hit_mask(world, layers, tolerance)
-    idx = np.flatnonzero(valid)[hits]
-    out[idx] = math.inf
-    return out
-
-
 def default_layers_path() -> Optional[str]:
     """Locate ``warehouse_map_layers.yaml`` in the installed share dir, then the source tree."""
     candidates = []

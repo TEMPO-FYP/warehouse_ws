@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Checks that the committed 2D map lets Nav2 plan from the ground floor up the ramp."""
+"""Checks that the committed 2D map keeps the floors apart and each floor connected."""
 
 import heapq
 import math
@@ -125,11 +125,6 @@ def planner():
     return Planner(*_load_map())
 
 
-def _gap(layers) -> Tuple[float, float, float]:
-    x0, y0, _, y1 = layers['levels']['mezzanine']['portals'][0]
-    return x0, y0, y1
-
-
 def test_layers_file_matches_ramp_generator(layers) -> None:
     """The committed layers file and ramp model come from the same parameters."""
     ramp = layers['ramps']['mezzanine_ramp']
@@ -140,30 +135,19 @@ def test_layers_file_matches_ramp_generator(layers) -> None:
     assert all(n.startswith(DRIVABLE_PREFIX) or 'wall' in n for n in names)
 
 
-def test_ground_robot_reaches_mezzanine_pedestals_via_ramp(planner, layers) -> None:
-    """The only ground-to-mezzanine route climbs the ramp and passes the railing gap."""
-    gap_x, gap_y0, gap_y1 = _gap(layers)
-    ramp = layers['ramps']['mezzanine_ramp']
+def test_nav2_cannot_plan_between_levels(planner) -> None:
+    """The ramp and the railing gap are lethal: Nav2 never plans onto the ramp."""
     for goal in (PEDESTAL_9_STANDOFF, PEDESTAL_10_STANDOFF):
-        path = planner.plan(HUSKY_SPAWN, goal)
-        assert path is not None, f'no path from spawn to {goal}'
-        assert any(abs(x - gap_x) < 0.15 and gap_y0 <= y <= gap_y1 for x, y in path), \
-            'path does not pass through the railing gap'
-        assert any(ramp['x_min'] <= x <= ramp['x_max'] and 10.0 <= y <= 20.0 for x, y in path), \
-            'path does not climb the ramp'
+        assert planner.plan(HUSKY_SPAWN, goal) is None, f'ground floor reaches {goal}'
 
 
-def test_closing_the_gap_disconnects_the_mezzanine(planner, layers) -> None:
-    """Without the railing gap the mezzanine is unreachable (no shortcut through its edge)."""
-    gap_x, gap_y0, gap_y1 = _gap(layers)
-    r0, c0 = planner.cell(gap_x - 0.15, gap_y0)
-    r1, c1 = planner.cell(gap_x + 0.15, gap_y1)
-    saved = planner.free[r0:r1 + 1, c0:c1 + 1].copy()
-    planner.free[r0:r1 + 1, c0:c1 + 1] = False
-    try:
-        assert planner.plan(HUSKY_SPAWN, PEDESTAL_9_STANDOFF) is None
-    finally:
-        planner.free[r0:r1 + 1, c0:c1 + 1] = saved
+def test_each_level_reaches_its_ramp_end(planner, layers) -> None:
+    """Ground floor to the ramp foot, and mezzanine pedestals to the ramp top, stay open."""
+    ramp = layers['ramps']['mezzanine_ramp']
+    assert planner.plan(HUSKY_SPAWN, tuple(ramp['foot_point'])) is not None
+    for start in (PEDESTAL_9_STANDOFF, PEDESTAL_10_STANDOFF):
+        assert planner.plan(start, tuple(ramp['top_point'])) is not None
+    assert planner.plan(PEDESTAL_9_STANDOFF, PEDESTAL_10_STANDOFF) is not None
 
 
 def test_perimeter_mask_leaves_portal_open() -> None:
