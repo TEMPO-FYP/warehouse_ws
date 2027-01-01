@@ -19,13 +19,11 @@ def _launch_setup(context, xacro_file: str):
     prefix = raw_prefix if raw_prefix else f'{ns}_'
     use_sim_time = LaunchConfiguration('use_sim_time').perform(context).strip().lower() == 'true'
     controllers_yaml = LaunchConfiguration('controllers_yaml').perform(context).strip()
-    enable_video_cam = LaunchConfiguration('enable_video_cam').perform(context).strip()
 
     xacro_cmd = [
         'xacro ', xacro_file,
         ' namespace:=', ns,
         ' prefix:=', prefix,
-        ' enable_video_cam:=', enable_video_cam,
     ]
     if controllers_yaml:
         xacro_cmd.extend([' controllers_yaml:=', controllers_yaml])
@@ -126,11 +124,6 @@ def generate_launch_description():
         default_value='',
         description='Optional ros2_controllers YAML path passed into GazeboSimROS2ControlPlugin',
     )
-    enable_video_cam_arg = DeclareLaunchArgument(
-        'enable_video_cam',
-        default_value='false',
-        description='Attach third-person follow camera sensor to b1z1 for MP4 recording',
-    )
 
     return LaunchDescription([
         gz_resource_path,
@@ -143,6 +136,5 @@ def generate_launch_description():
         yaw_arg,
         use_sim_time_arg,
         controllers_yaml_arg,
-        enable_video_cam_arg,
         OpaqueFunction(function=_launch_setup, args=[xacro_file]),
     ])

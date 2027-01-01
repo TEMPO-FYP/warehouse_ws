@@ -112,17 +112,6 @@ def generate_launch_description():
         default_value='0.033',
         description='Seconds between recorded states (--record-period, 0 records every step)',
     )
-    save_video_arg = DeclareLaunchArgument(
-        'save_video',
-        default_value='false',
-        choices=['true', 'false'],
-        description='Render follow camera and save an MP4 video directly to src/recordings/',
-    )
-    video_path_arg = DeclareLaunchArgument(
-        'video_path',
-        default_value='',
-        description='Output MP4 path (relative paths save under src/recordings/)',
-    )
     use_static_map_arg = DeclareLaunchArgument(
         'use_static_map',
         default_value='auto',
@@ -193,13 +182,6 @@ def generate_launch_description():
         "'0.0' if '", LaunchConfiguration('headless'), "' == 'true' else '",
         LaunchConfiguration('spawn_delay'), "'",
     ])
-    enable_video_cam = PythonExpression([
-        "'true' if ('", LaunchConfiguration('save_video'), "' == 'true' or '",
-        LaunchConfiguration('video_path'), "'.strip() != '') else 'false'",
-    ])
-    video_topic_expr = PythonExpression([
-        "'/' + '", LaunchConfiguration('namespace'), "'.strip().strip('/') + '/video_camera'",
-    ])
 
     warehouse_launch = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
@@ -213,9 +195,6 @@ def generate_launch_description():
             'record': LaunchConfiguration('record'),
             'record_path': LaunchConfiguration('record_path'),
             'record_period': LaunchConfiguration('record_period'),
-            'save_video': LaunchConfiguration('save_video'),
-            'video_path': LaunchConfiguration('video_path'),
-            'video_topic': video_topic_expr,
             'use_static_map': LaunchConfiguration('use_static_map'),
             'map_yaml': LaunchConfiguration('map_yaml'),
         }.items(),
@@ -233,7 +212,6 @@ def generate_launch_description():
             'y': LaunchConfiguration('y'),
             'z': LaunchConfiguration('z'),
             'yaw': LaunchConfiguration('yaw'),
-            'enable_video_cam': enable_video_cam,
             'use_moveit': LaunchConfiguration('use_moveit'),
             'use_nav2': LaunchConfiguration('use_nav2'),
             'use_static_map': nav2_use_static_map,
@@ -265,8 +243,6 @@ def generate_launch_description():
         record_arg,
         record_path_arg,
         record_period_arg,
-        save_video_arg,
-        video_path_arg,
         use_static_map_arg,
         map_yaml_arg,
         namespace_arg,

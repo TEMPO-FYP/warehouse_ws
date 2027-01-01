@@ -40,7 +40,6 @@ log/
 .env.*
 !.env.example
 
-# Recorded simulation videos
-src/recordings/
+# Video files
 *.mp4
 scratch/

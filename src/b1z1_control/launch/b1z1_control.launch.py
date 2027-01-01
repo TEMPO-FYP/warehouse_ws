@@ -38,7 +38,6 @@ def _launch_setup(context, pkg_b1z1_description: str, pkg_b1z1_control: str):
     raw_prefix = LaunchConfiguration('prefix').perform(context).strip()
     prefix = raw_prefix if raw_prefix else f'{ns}_'
     use_sim_time = LaunchConfiguration('use_sim_time').perform(context).strip().lower() == 'true'
-    enable_video_cam = LaunchConfiguration('enable_video_cam').perform(context).strip()
     controllers_yaml = LaunchConfiguration('controllers_yaml').perform(context).strip()
 
     xacro_file = os.path.join(pkg_b1z1_description, 'xacro', 'b1z1.urdf.xacro')
@@ -50,7 +49,6 @@ def _launch_setup(context, pkg_b1z1_description: str, pkg_b1z1_control: str):
         'xacro ', xacro_file,
         ' namespace:=', ns,
         ' prefix:=', prefix,
-        ' enable_video_cam:=', enable_video_cam,
     ]
     if controllers_yaml:
         xacro_cmd.extend([' controllers_yaml:=', controllers_yaml])
@@ -174,11 +172,6 @@ def generate_launch_description():
             'use_sim_time',
             default_value='true',
             description='Use simulation clock',
-        ),
-        DeclareLaunchArgument(
-            'enable_video_cam',
-            default_value='false',
-            description='Attach third-person follow camera sensor in URDF for CHAMP lookup alignment',
         ),
         DeclareLaunchArgument(
             'controllers_yaml',

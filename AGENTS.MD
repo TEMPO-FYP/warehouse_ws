@@ -168,7 +168,7 @@ warehouse_ws/
     ├── solver_node/                   # Taxonomy-routed task allocation solvers (ament_python)
     ├── dispatcher_node/               # Wave-based topological DAG executor (ament_python)
     ├── robot_controllers/             # Shared multi-robot controller (Nav2 + MoveIt 2 + Gazebo) (ament_python)
-    ├── warehouse_sim/                 # Gazebo Harmonic world, SDF models, 2D map, pose/video bridges (ament_python)
+    ├── warehouse_sim/                 # Gazebo Harmonic world, SDF models, 2D map, pose bridge (ament_python)
     ├── b1z1_description/              # Unitree B1 quadruped + Z1 arm URDF/xacro, meshes, spawner (ament_python)
     ├── b1z1_control/                  # CHAMP quadruped control, ros2_control, Nav2, DynamicAttachSystem C++ plugin (ament_cmake)
     ├── b1z1_moveit_config/            # MoveIt 2 SRDF, kinematics, OMPL config, move_group & RViz launches (ament_cmake)
@@ -345,9 +345,8 @@ Shared multi-robot controller package executing `/mission/subtask` commands acro
 
 ### 4.7 `warehouse_sim` (`src/warehouse_sim/`)
 Gazebo Sim (Harmonic) simulation environment, static 2D map server, and Gazebo-ROS bridges.
-- **[warehouse.launch.py](file:///home/taha/Desktop/FYP/warehouse_ws/src/warehouse_sim/launch/warehouse.launch.py)**: Sets `GZ_SIM_RESOURCE_PATH`, launches `ros_gz_sim` (supports `world`, `headless`, `record`/`record_path`/`record_period`, `save_video`/`video_path`), bridges `/clock`, launches `gz_pose_bridge` for `/world/<world_name>/pose/info`, optionally launches `nav2_map_server` + `nav2_lifecycle_manager` on `/map` (`use_static_map:=auto|true|false`), and optionally launches `gz_video_recorder`.
+- **[warehouse.launch.py](file:///home/taha/Desktop/FYP/warehouse_ws/src/warehouse_sim/launch/warehouse.launch.py)**: Sets `GZ_SIM_RESOURCE_PATH`, launches `ros_gz_sim` (supports `world`, `headless`, `record`/`record_path`/`record_period`), bridges `/clock`, launches `gz_pose_bridge` for `/world/<world_name>/pose/info`, and optionally launches `nav2_map_server` + `nav2_lifecycle_manager` on `/map` (`use_static_map:=auto|true|false`).
 - **[gz_pose_bridge.py](file:///home/taha/Desktop/FYP/warehouse_ws/src/warehouse_sim/warehouse_sim/gz_pose_bridge.py)**: Bridges Gazebo Harmonic world entity poses (`gz.msgs.Pose_V`) to ROS 2 `tf2_msgs/TFMessage` on `/world/<world_name>/pose/info`.
-- **[gz_video_recorder.py](file:///home/taha/Desktop/FYP/warehouse_ws/src/warehouse_sim/warehouse_sim/gz_video_recorder.py)**: Captures follow-camera frames into MP4 recordings under `src/recordings/`.
 - **[maps/warehouse_map.yaml](file:///home/taha/Desktop/FYP/warehouse_ws/src/warehouse_sim/maps/warehouse_map.yaml)** & `warehouse_map.pgm` (generated via [tools/generate_warehouse_map.py](file:///home/taha/Desktop/FYP/warehouse_ws/src/warehouse_sim/tools/generate_warehouse_map.py)): 2D static occupancy grid for Nav2 global planning and `OccupancyMap` standoff resolution.
 - **[worlds/warehouse.sdf](file:///home/taha/Desktop/FYP/warehouse_ws/src/warehouse_sim/worlds/warehouse.sdf)** & `worlds/empty.sdf`: Full 3D warehouse world (724 model instances across 5 zones) plus minimal testing world.
 - **`models/`**: 25+ warehouse asset models (`shelf`, `pallet`, `cardboard_box`, `fire_extinguisher`, `first_aid_kit`, `toolbox_metal`, `propane_tank`, `acid_bottle`, `car_wheel`, `dumbbell`, etc.) plus manipulation test assets (`test_pedestal`, `graspable_box`, `tall_box`).
@@ -357,7 +356,7 @@ Gazebo Sim (Harmonic) simulation environment, static 2D map server, and Gazebo-R
 ### 4.8 Unitree B1 + Z1 Robot Stack (`b1z1_description`, `b1z1_control`, `b1z1_moveit_config`)
 Dedicated ROS 2 + Gazebo Harmonic simulation and control stack for the Unitree B1 quadruped with top-mounted Z1 6-DOF manipulator + gripper (all links/joints/topics parameterized by `namespace` and `prefix`, defaulting to `b1z1` / `b1z1_`):
 - **`b1z1_description`** (`src/b1z1_description/`):
-  - URDF/Xacro (`xacro/b1z1.urdf.xacro`, `b1_leg.xacro`, `z1_arm.xacro`, `b1z1_gazebo.xacro`) including an 8-ring 3D LiDAR (`/b1z1/scan` + `/b1z1/scan/points` `PointCloud2`), odometry (`/b1z1/odom`), `gz_ros2_control`, `b1z1::DynamicAttachSystem` plugin binding, and optional third-person follow camera.
+  - URDF/Xacro (`xacro/b1z1.urdf.xacro`, `b1_leg.xacro`, `z1_arm.xacro`, `b1z1_gazebo.xacro`) including an 8-ring 3D LiDAR (`/b1z1/scan` + `/b1z1/scan/points` `PointCloud2`), odometry (`/b1z1/odom`), `gz_ros2_control`, and `b1z1::DynamicAttachSystem` plugin binding.
   - [spawn_b1z1.launch.py](file:///home/taha/Desktop/FYP/warehouse_ws/src/b1z1_description/launch/spawn_b1z1.launch.py): Launches `robot_state_publisher`, spawns B1Z1 in Gazebo, and bridges `/<ns>/odom`, `/<ns>/scan`, `/<ns>/scan/points`, and `/<ns>/tf -> /tf`.
 - **`b1z1_control`** (`src/b1z1_control/`, `ament_cmake`):
   - **[dynamic_attach_system.cpp](file:///home/taha/Desktop/FYP/warehouse_ws/src/b1z1_control/src/dynamic_attach_system.cpp)**: Native Gazebo Harmonic C++ system plugin (`b1z1::DynamicAttachSystem`, exported via `hooks/gz_sim_plugin_path.dsv.in`) that creates/destroys a DART fixed joint between `b1z1_gripperMover` and a target model on `/<ns>/attach` (`gz.msgs.StringMsg`) and `/<ns>/detach` (`gz.msgs.Empty`) for jitter-free grasped object transport.
@@ -579,7 +578,6 @@ ros2 launch tempo_bringup warehouse_b1z1_bringup.launch.py use_tempo:=true
 # Optional flags:
 #   headless:=true                # Run Gazebo headless (-s)
 #   spawn_test_target:=true       # Spawn test pedestals + graspable_box / tall_box in front of b1z1
-#   save_video:=true              # Record follow-camera MP4 under src/recordings/
 #   world:=empty.sdf              # Launch minimal test world instead of full warehouse
 
 # Terminal 2: Run Interactive CLI Instruction Client
