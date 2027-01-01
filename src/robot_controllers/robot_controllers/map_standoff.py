@@ -211,8 +211,19 @@ class OccupancyMap:
         max_standoff_dist: Optional[float] = None,
         preferred_approach_angles: Optional[Sequence[float]] = None,
         forbidden_zones: Optional[Sequence[Tuple[float, float, float]]] = None,
+        turn_margin: float = 0.0,
     ) -> Optional[Tuple[float, float, float]]:
-        """Return a collision- and zone-free standoff `(x, y, yaw)`, or None if blocked."""
+        """
+        Return a collision- and zone-free standoff `(x, y, yaw)`, or None if blocked.
+
+        `turn_margin` > 0 (small targets only, i.e. the target has its own cells):
+        first try the preferred radius with `clearance_radius + turn_margin`. Nav2
+        stops anywhere within its goal tolerance, and the next goal can start with a
+        turn in place; a goal that only just clears a wall can leave a footprint
+        corner in the wall after that turn (pedestal 9 by the mezzanine edge). If no
+        angle passes, the normal search runs, so the result is never worse than before.
+        Large fixtures (no own cells, e.g. the conveyor belt) are not affected.
+        """
         candidate_angles, _ = self._build_candidate_angles(
             tx, ty, target_yaw, robot_x, robot_y, preferred_approach_angles
         )
@@ -221,19 +232,25 @@ class OccupancyMap:
         # always touches the pedestal and no candidate passes.
         own = self.target_cells(tx, ty)
 
-        for radius in radii:
-            for theta in candidate_angles:
-                cand_x = tx + radius * math.cos(theta)
-                cand_y = ty + radius * math.sin(theta)
-                if (
-                    self.is_world_free(
-                        cand_x, cand_y, clearance_radius=clearance_radius, ignore_cells=own
-                    )
-                    and self.has_line_of_sight(cand_x, cand_y, tx, ty)
-                    and self._is_clear_of_zones(cand_x, cand_y, forbidden_zones)
-                ):
-                    facing_yaw = math.atan2(ty - cand_y, tx - cand_x)
-                    return cand_x, cand_y, facing_yaw
+        passes: List[Tuple[List[float], float]] = []
+        if turn_margin > 0.0 and own:
+            passes.append((radii[:1], clearance_radius + turn_margin))
+        passes.append((radii, clearance_radius))
+
+        for pass_radii, pass_clearance in passes:
+            for radius in pass_radii:
+                for theta in candidate_angles:
+                    cand_x = tx + radius * math.cos(theta)
+                    cand_y = ty + radius * math.sin(theta)
+                    if (
+                        self.is_world_free(
+                            cand_x, cand_y, clearance_radius=pass_clearance, ignore_cells=own
+                        )
+                        and self.has_line_of_sight(cand_x, cand_y, tx, ty)
+                        and self._is_clear_of_zones(cand_x, cand_y, forbidden_zones)
+                    ):
+                        facing_yaw = math.atan2(ty - cand_y, tx - cand_x)
+                        return cand_x, cand_y, facing_yaw
         return None
 
     @staticmethod

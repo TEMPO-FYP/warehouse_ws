@@ -1799,3 +1799,60 @@ def test_idle_robot_blocking_a_pick_is_parked_but_busy_or_cargo_robots_are_not()
         node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()
+
+
+def _yaw_quat(yaw):
+    return (0.0, 0.0, math.sin(yaw / 2.0), math.cos(yaw / 2.0))
+
+
+@pytest.mark.parametrize('robot_xy, yaw, target', [
+    ((-16.81, 15.37), 1.11, (-16.5, 16.0)),     # pedestal 9 pick pose, run of 2026-12-17
+    ((-26.63, 0.41), -2.61, (-27.23, 0.06)),    # pedestal 3 (open floor)
+])
+def test_back_off_for_turn_reverses_until_turn_is_safe(robot_xy, yaw, target):
+    """After a pedestal pick/place the Husky reverses until its corners clear the pedestal."""
+    rclpy.init()
+    node = MobileRobotController()
+    try:
+        robot = 'husky_ur5e_1'
+        prof = node._profiles[robot]
+        assert node._occ_map is not None
+        node._get_robot_pose = MagicMock(
+            return_value=(robot_xy[0], robot_xy[1], 5.2, _yaw_quat(yaw)))
+        node._pulse_hits_robot = MagicMock(return_value=False)
+        node._drive_pulse = MagicMock()
+        node._back_off_for_turn(robot, 'T6', *target)
+        node._drive_pulse.assert_called_once()
+        _, vx, wz, dur = node._drive_pulse.call_args.args[:4]
+        assert vx < 0.0 and wz == 0.0
+        dist = -vx * dur
+        assert 0.0 < dist <= node._TURN_ROOM_MAX_REVERSE_M + 1e-9
+        ex = robot_xy[0] - dist * math.cos(yaw)
+        ey = robot_xy[1] - dist * math.sin(yaw)
+        assert math.hypot(ex - target[0], ey - target[1]) >= (
+            prof.robot_clearance_radius + node._TURN_ROOM_TARGET_MARGIN_M - 1e-6)
+        assert node._occ_map.is_world_free(
+            ex, ey, prof.robot_clearance_radius + node._TURN_ROOM_MAP_MARGIN_M)
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+def test_back_off_for_turn_skips_large_fixtures_and_safe_poses():
+    """No motion at the conveyor belt (no own map cells) or when a turn is already safe."""
+    rclpy.init()
+    node = MobileRobotController()
+    try:
+        robot = 'husky_ur5e_1'
+        node._pulse_hits_robot = MagicMock(return_value=False)
+        node._drive_pulse = MagicMock()
+        node._get_robot_pose = MagicMock(return_value=(-4.9, 9.87, 0.0, _yaw_quat(1.23)))
+        node._back_off_for_turn(robot, 'T4', -4.5, 11.0)              # belt
+        node._get_robot_pose = MagicMock(return_value=(-25.8, 0.06, 0.0, _yaw_quat(3.14)))
+        node._back_off_for_turn(robot, 'T2', -27.23, 0.06)            # 1.43 m away already
+        node._drive_pulse.assert_not_called()
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
